@@ -123,11 +123,15 @@
     /* What the frame reports is the site's to say, so it is trusted only as far as the Version's
        own pages: any other path keeps the last page (the frame's URLs are built from `page`), and a
        route is only a `#fragment`. */
-    function setPage(path, r) {
+    function pageOf(path, fallback) {
       var p = normal(path);
-      if (S.pages.indexOf(p) >= 0) page = p;
-      else if (path === '' && S.pages.indexOf(S.entry) >= 0) page = S.entry;
-      route = typeof r === 'string' && r.charAt(0) === '#' ? r.slice(0, 512) : '';
+      if (S.pages.indexOf(p) >= 0) return p;
+      return path === '' && S.pages.indexOf(S.entry) >= 0 ? S.entry : fallback;
+    }
+    function routeOf(r) { return typeof r === 'string' && r.charAt(0) === '#' ? r.slice(0, 512) : ''; }
+    function setPage(path, r) {
+      page = pageOf(path, page);
+      route = routeOf(r);
       var name = $('#cd-pgname'), pos = $('#cd-pgpos'), rt = $('#cd-route');
       if (name) name.textContent = page;
       if (pos) {
@@ -218,7 +222,7 @@
     }
     function compose(pin) {
       if (!pin || typeof pin !== 'object' || !canCompose()) return;
-      var path = normal(str(pin.path) || page);
+      var path = pageOf(typeof pin.path === 'string' ? pin.path : page, page);
       var q = pin.quote && typeof pin.quote === 'object' ? pin.quote : null;
       var what = (q && str(q.exact)) || str(pin.text) || str(pin.selector) || '';
       if (what.length > 120) what = what.slice(0, 117) + '…';
@@ -228,7 +232,7 @@
         kind: 'site',
         label: '<span class="cd-kind">' + esc(path) + '</span>' + (tag ? '<code class="cd-pintag">&lt;' + esc(tag) + '&gt;</code>' : '') + '<q>' + esc(what) + '</q>',
         json: {
-          subject: 'html_pin', path: path, route: str(pin.route), selector: str(pin.selector), tag_name: tag, text: str(pin.text),
+          subject: 'html_pin', path: path, route: str(routeOf(pin.route)), selector: str(pin.selector), tag_name: tag, text: str(pin.text),
           point: pin.point && typeof pin.point === 'object' ? { x: Math.round(+pin.point.x) || 0, y: Math.round(+pin.point.y) || 0 } : undefined,
           quote: q ? { exact: str(q.exact) || '', prefix: str(q.prefix), suffix: str(q.suffix) } : undefined
         }

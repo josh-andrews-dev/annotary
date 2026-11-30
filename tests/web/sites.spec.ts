@@ -317,8 +317,17 @@ test('the frame cannot steer the page: an unknown path or route is ignored, and 
   await page.waitForTimeout(200);
   await expect(page.locator('[data-mode="comment"]')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#cd-doc .cd-composer')).toHaveCount(0);
-  // Escape in the frame still leaves Comment mode.
+  // In Comment mode a pin still names only a page of the Version and a #fragment route.
   await page.locator('[data-mode="comment"]').click();
+  await post({ type: 'cd-site-pin', pin: { path: '../../settings', route: '?review=0', selector: '#hero', tag_name: 'h1', text: 'Notes', point: { x: 1, y: 1 }, quote: { exact: 'Notes' } } });
+  const composer = page.locator('#cd-doc .cd-composer');
+  await expect(composer.locator('.cd-quote .cd-kind')).toHaveText('index.html');
+  await composer.locator('textarea').fill('Pinned from a spoofed path.');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.cd-thread[data-t="t2"]:not(.cd-pending)')).toHaveAttribute('data-page', 'index.html');
+  const t2 = JSON.parse(cli(harness().owner, ['thread', 'show', site.id, 't2', '--json']))[0];
+  expect([t2.anchor.original.path, t2.anchor.original.route ?? null]).toEqual(['index.html', null]);
+  // Escape in the frame still leaves Comment mode.
   await f.locator('body').press('Escape');
   await expect(page.locator('[data-mode="interact"]')).toHaveAttribute('aria-pressed', 'true');
 });
