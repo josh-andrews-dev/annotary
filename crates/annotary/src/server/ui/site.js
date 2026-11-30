@@ -124,6 +124,7 @@
        own pages: any other path keeps the last page (the frame's URLs are built from `page`), and a
        route is only a `#fragment`. */
     function pageOf(path, fallback) {
+      if (typeof path !== 'string') return fallback;
       var p = normal(path);
       if (S.pages.indexOf(p) >= 0) return p;
       return path === '' && S.pages.indexOf(S.entry) >= 0 ? S.entry : fallback;

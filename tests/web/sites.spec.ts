@@ -304,6 +304,15 @@ test('the frame cannot steer the page: an unknown path or route is ignored, and 
   // A path outside the Version's pages keeps the last page, and a route is only a #fragment.
   await post({ type: 'cd-site-page-change', path: '../../settings', route: '?review=0', title: '' });
   await post({ type: 'cd-site-page-change', path: 'not-a-page.html', route: 'javascript:x', title: '' });
+  await page.locator('#cd-pgbtn').click();
+  await page.locator('.cd-pgitem[data-page="faq.html"]').click();
+  const faq = await siteFrame(page, 'faq.html');
+  await faq.evaluate(() => window.parent.postMessage({ type: 'cd-site-page-change', v: 1, path: null, route: '' }, '*'));
+  await page.waitForTimeout(200);
+  await expect(page.locator('#cd-pgname')).toHaveText('faq.html');
+  await page.locator('#cd-pgbtn').click();
+  await page.locator('.cd-pgitem[data-page="index.html"]').click();
+  await siteFrame(page, 'index.html');
   await page.waitForTimeout(200);
   await expect(page.locator('#cd-pgname')).toHaveText('index.html');
   await expect(page.locator('#cd-route')).toBeHidden();
