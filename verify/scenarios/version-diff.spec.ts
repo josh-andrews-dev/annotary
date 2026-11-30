@@ -8,7 +8,7 @@
 // taken out the diff reads exactly as the newer Version's page (a Document's own `~~struck~~` text
 // is a `<del>` too: only the diff's marks are taken out).
 import { test, type Page } from '@playwright/test';
-import { cli, cliJson, documents, expect, openDoc, shot } from '../lib';
+import { cliJson, documents, isSite, expect, openDoc, shot } from '../lib';
 
 interface V { number: number; at: string }
 
@@ -42,7 +42,7 @@ test('Compare on real Documents: the default pairs, the selects, the stepper', a
   const started = Date.now() - 10 * 60 * 1000;
   // A site compares file by file and page by page (`site-workbench.spec.ts`), not as rendered Markdown.
   const real = documents()
-    .filter((d) => JSON.parse(cli(['show', d.id, '--json', 'kind'])).kind !== 'site')
+    .filter((d) => !isSite(d.id))
     .map((d) => ({ ...d, versions: versionsOf(d.id) }))
     .filter((d) => d.versions.length > 1 && d.versions.every((v) => Date.parse(v.at) < started));
   expect(real.length, 'the live data has a Document with more than one Version').toBeGreaterThan(0);
@@ -104,7 +104,7 @@ test('every real Document with more than one Version reads back as its newer Ver
   page.on('pageerror', (e) => errors.push(e.message));
   // A site compares file by file and page by page (`site-workbench.spec.ts`), not as rendered Markdown.
   const multi = documents()
-    .filter((d) => JSON.parse(cli(['show', d.id, '--json', 'kind'])).kind !== 'site')
+    .filter((d) => !isSite(d.id))
     .map((d) => ({ ...d, versions: versionsOf(d.id) }))
     .filter((d) => d.versions.length > 1);
   let pairs = 0;

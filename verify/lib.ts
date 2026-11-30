@@ -25,6 +25,12 @@ export function documents(): { id: string; name: string }[] {
   return cliJson(['list']) ?? [];
 }
 
+/** A site Document (ADR 0003): a scenario that reads every Document as Markdown leaves these out.
+ * `list --json` has no `kind`, and `show --json` gives it only when asked for. */
+export function isSite(id: string): boolean {
+  return JSON.parse(cli(['show', id, '--json', 'kind']) || '{}').kind === 'site';
+}
+
 /** Open a Document page as the owner (loopback: signed in automatically). */
 export async function openDoc(page: Page, id: string, width = 1280) {
   await page.setViewportSize({ width, height: 900 });
