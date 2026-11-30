@@ -5,11 +5,15 @@ A service for sharing Markdown documents between humans and agents and commentin
 ## Language
 
 **Document**:
-One Markdown file plus its linked assets (images, video, PDFs) and its Annotary metadata, treated as a single unit with a stable identity across versions. Known by a short stable id; shown by its Name. Documents live in one Vault, with no further grouping.
+One Markdown file plus its linked assets (images, video, PDFs), or one static HTML **Site**, and its Annotary metadata, treated as a single unit with a stable identity across versions. Known by a short stable id; shown by its Name. Documents live in one Vault, with no further grouping.
 _Avoid_: Artifact, page, file, package, folder
 
+**Site**:
+A Document of kind `site`: a folder of static pages, styles, scripts and media (no server code), uploaded file by file as each Version, opened at its entry page (`index.html`) and shown isolated in a sandbox that runs offline (ADR 0003). Its pages are commented on with page Threads and pins.
+_Avoid_: Bundle, app, project, website (for the concept)
+
 **Name**:
-The filename (without `.md`) a Document was uploaded as, recorded on each Version; the Document goes by its latest Version's Name. Names may repeat within a Vault — the id is what identifies a Document, the Name is how people read and, when unambiguous, refer to it. Uploading under a different filename is how a Document is renamed.
+The filename (without `.md`), or a Site's folder name, a Document was uploaded as, recorded on each Version; the Document goes by its latest Version's Name. Names may repeat within a Vault — the id is what identifies a Document, the Name is how people read and, when unambiguous, refer to it. Uploading under a different filename is how a Document is renamed.
 _Avoid_: Slug, title (the heading inside the Markdown), key, path
 
 **Version**:
@@ -33,7 +37,7 @@ The container that holds Documents and on which Grants are given. A Tenant start
 _Avoid_: Container, workspace, folder, repo
 
 **Thread**:
-A root Comment about a Subject in a Document (a span, the whole Document, or an asset), plus its Replies. A Thread is either open or resolved, independent of where its Anchor currently points.
+A root Comment about a Subject in a Document (a span, the whole Document, an asset, or a Site's page or a pin on it), plus its Replies. A Thread is either open or resolved, independent of where its Anchor currently points.
 _Avoid_: Comment (for the whole thread), conversation, discussion
 
 **Comment**:
@@ -49,7 +53,7 @@ A drawing a Member makes over the rendered Document in the app, kept on a Commen
 _Avoid_: Attachment, annotation, sketch
 
 **Question**:
-A choice put to the Document's readers, known by a key that stays the same across Versions (`D4`). It comes from the Document's decisions table (a table with `Decision`, `Options` and `Decided` columns) or is asked on a Thread (its key is then the Thread id, `t7`). Its conversation is an ordinary Thread.
+A choice put to the Document's readers, known by a key that stays the same across Versions (`D4`). It comes from the Document's decisions table (a table with `Decision`, `Options` and `Decided` columns), from a Site's `annotary.questions.json`, or is asked on a Thread (its key is then the Thread id, `t7`). It has a title, and each Option a label and a short description. Its conversation is an ordinary Thread.
 _Avoid_: Poll, vote, ballot
 
 **Option**:
@@ -57,7 +61,7 @@ One choice of a Question, known by a short id (`A`, `B`).
 _Avoid_: Choice, alternative
 
 **Answer**:
-One Member's current choice for a Question: an Option, Other, or none. Changing it replaces it; the log keeps the history. An Answer is not a Mention and wakes nobody; `pull` writes the head's into the `Decided` cells.
+One Member's current choice for a Question: an Option, Other, or none, with an optional note (why Other). Changing it replaces it; the log keeps the history. An Answer is not a Mention and wakes nobody; `pull` writes the head's into the `Decided` cells, or a Site's `annotary.questions.json`.
 _Avoid_: Vote, response, reply
 
 **Mention**:
@@ -69,7 +73,7 @@ A Member's short name within one Tenant, unique there forever and used in Mentio
 _Avoid_: Username, login, nick, id
 
 **Anchor**:
-Where a Thread points in a Document. It has an original placement (the Version, span, and quoted text it was created on — frozen forever and used as the Thread's label) and a current placement in the latest Version, plus its placement in every Version between. Only span and asset Threads have Anchors.
+Where a Thread points in a Document. It has an original placement (the Version, span, and quoted text it was created on — or a Site's page and the element's selector, text and quote — frozen forever and used as the Thread's label) and a current placement in the latest Version, plus its placement in every Version between. Span, asset, page and pin Threads have Anchors.
 _Avoid_: Position, location, target, range (for the whole concept)
 
 **Device**:
@@ -81,7 +85,7 @@ One choice a Member makes about how Annotary looks or behaves. A user setting ha
 _Avoid_: Preference, option, config (for the concept)
 
 **Subject**:
-What a Thread is about: a **span** of the Markdown source, the **whole Document**, or an **asset** (identified by its content). A Document-level Thread has no Anchor and never goes orphaned.
+What a Thread is about: a **span** of the Markdown source, the **whole Document**, an **asset** (identified by its content), or on a Site a **page** (`html_page`) or a **pin** on an element or text of a page (`html_pin`). A Document-level Thread has no Anchor and never goes orphaned.
 _Avoid_: Scope, type, kind (of comment)
 
 **Anchored / Refined / Orphaned**:

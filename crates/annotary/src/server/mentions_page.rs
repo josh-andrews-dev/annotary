@@ -40,6 +40,15 @@ fn label(h: &MentionHit) -> String {
             esc(a.and_then(|a| a.original.reference.as_deref()).unwrap_or(""))
         ),
         ThreadSubject::Span => format!("<q>{}</q>", esc(a.and_then(|a| a.original.exact.as_deref()).unwrap_or(""))),
+        ThreadSubject::HtmlPage => format!(
+            "<span class=\"cd-kind\">page</span><q>{}</q>",
+            esc(a.and_then(|a| a.original.path.as_deref()).unwrap_or(""))
+        ),
+        ThreadSubject::HtmlPin => format!(
+            "<span class=\"cd-kind\">{}</span><q>{}</q>",
+            esc(a.and_then(|a| a.original.path.as_deref()).unwrap_or("")),
+            esc(crate::server::threads::html_quote(a).unwrap_or_default().as_str())
+        ),
     }
 }
 

@@ -14,7 +14,10 @@ The service: the systemd unit `annotary.service` (`deploy/annotary.service`) run
 ${ANNOTARY_URL} --link-base ${ANNOTARY_LINK_BASE}` as the user `annotary`, with those two values from
 the root-only `/etc/annotary/env`; logs are in the journal (`journalctl -u annotary.service`). It
 listens on loopback only, so what the host puts in front of `127.0.0.1:7377` (a Tailscale Service, a
-reverse proxy) is how anyone else reaches it, at `$ANNOTARY_URL`.
+reverse proxy) is how anyone else reaches it, at `$ANNOTARY_URL`. With the optional
+`ANNOTARY_SANDBOX_PORT` (and `ANNOTARY_SANDBOX_URL`, the origin browsers use for it) in that file,
+`serve` reads them itself and also listens on `127.0.0.1:$ANNOTARY_SANDBOX_PORT`, the sandbox content
+origin: read-only site snapshots (`/s/{token}/...`) and `GET /sandbox/health`, never the API.
 
 ## Install
 
@@ -46,6 +49,9 @@ refused as a typo.
 | `ANNOTARY_LINK_BASE` | deploy | The link relay's base, or `none` |
 | `ANNOTARY_OWNER_HANDLE`, `ANNOTARY_OWNER_NAME` | deploy, optional | The owner first-run setup makes on an empty store |
 | `ANNOTARY_TAILSCALE_SERVICE` | deploy, optional | `svc:NAME`: the Tailscale Service to serve to the server |
+| `ANNOTARY_SANDBOX_PORT` | deploy, optional | The sandbox content origin's loopback port (1-65535, not 7377); added to the env file when it lacks one |
+| `ANNOTARY_SANDBOX_URL` | deploy, optional | The public origin browsers use for the sandbox, such as `https://annotary-sandbox.example.ts.net`, or `none`; added like the port |
+| `ANNOTARY_SANDBOX_TAILSCALE_SERVICE` | deploy, optional | `svc:NAME`: the Tailscale Service to serve to the sandbox port; refused without a port in the settings or the env file |
 | `VERIFY_SNAPSHOT_GLOB` | verify-live | The live snapshots, such as `/srv/annotary/data/snapshots/annotary-*.tar` |
 | `VERIFY_UNIT` | verify-live | The unit it checks was not restarted, such as `annotary.service` |
 
@@ -65,13 +71,14 @@ What the check reads, and the thresholds for warning and critical.
 | public | `ANNOTARY_URL` in `/etc/annotary/env`; the health answer's `public_url`; the settings' `ANNOTARY_URL`; `<public_url>/api/v1/health` | the URL does not answer, or not `"ok":true` | no env file, no `ANNOTARY_URL` in it or an empty one, the server answering with another URL or none, the settings disagreeing with the file |
 | disk | free space on the volume holding `/srv/annotary/data` | under 10 GB | under 2 GB |
 | snapshot | mtime of the newest `/srv/annotary/data/snapshots/annotary-*.tar` | none, or over 1 hour old | over 24 hours old |
+| sandbox | only with `ANNOTARY_SANDBOX_PORT` in `/etc/annotary/env`: `http://127.0.0.1:<port>/sandbox/health` and `/api/v1/health` there | the sandbox health does not answer `"ok":true` | the port is not a number; the API answers 200 on the sandbox port |
 
 ## Never do
 
 - Never edit the unit on the host or anything in `/srv/annotary/data` by hand (P7's manual
   restore, when the owner asks for it, is the one exception), and never delete anything there (the
   store: SQLite and blobs; `snapshots/pre-schema-*.tar`; `store.failed-*`).
-- Never touch a Tailscale Serve config other than the Service `ANNOTARY_TAILSCALE_SERVICE` names: other programs on the host may use theirs.
+- Never touch a Tailscale Serve config other than the Services `ANNOTARY_TAILSCALE_SERVICE` and `ANNOTARY_SANDBOX_TAILSCALE_SERVICE` name: other programs on the host may use theirs.
 - Never run `purge` as a fix, and never set, reset or print the owner's password.
 
 ## Playbooks
@@ -199,6 +206,23 @@ starts `annotary.prev` on it. Anything written between the export and the rollba
    `sudo chmod 750 /srv/annotary/data/store`; `sudo systemctl start annotary.service`;
    then `make server-health`. Never delete `store.failed-…` or the export.
 4. **stop**
+
+### P8: the sandbox content origin does not answer, or serves the API
+
+The sandbox listener exists so site snapshots run on an origin of their own, where they cannot
+reach the session's pages. The API answering on it defeats that.
+
+1. `ssh "$SERVER_SSH" 'sudo grep ^ANNOTARY_SANDBOX_ /etc/annotary/env; sudo ss -ltnp; sudo journalctl -u annotary.service -n 50 --no-pager'`.
+2. If the API answers 200 on the sandbox port, report it with the output: it is a defect in the
+   server (or another process holds that port and serves an API); never change the env file or
+   the port by hand. **stop**
+3. If the service is not running, follow P1 instead.
+4. If another process holds the sandbox port, report which. **stop**
+5. Otherwise restart it once, `ssh "$SERVER_SSH" 'sudo systemctl restart annotary.service'`, then
+   run `make server-health` again. If the sandbox answers on loopback but not at
+   `$ANNOTARY_SANDBOX_URL`, follow P3's Tailscale steps with `ANNOTARY_SANDBOX_TAILSCALE_SERVICE`
+   and the sandbox port in place of 7377.
+6. **stop**
 
 ## Forgotten local password
 

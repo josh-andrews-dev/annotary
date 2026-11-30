@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests deploy/healthcheck.sh on a temp data dir (ANNOTARY_DATA) and env file (ANNOTARY_ENV_FILE):
 # the snapshot check (CMD-1: no snapshot, a fresh one, one over an hour old and one over a day old)
-# and the URL check, with a stub curl as the server. Only those problems are asserted; the other
+# the URL check and the sandbox origin's check, with a stub curl as the server. Only those problems are asserted; the other
 # checks read systemd and the disk and say what they say. `make deploy-test` runs it.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -78,6 +78,46 @@ echo 'ANNOTARY_URL="'$U'"' > "$tmp/env"
 check "a quoted URL is the URL" test "$(url_problem STUB_URL=$U)" = none
 echo "ANNOTARY_URL=none" > "$tmp/env"
 check "a server that does not answer is the API's problem, not this one" test "$(url_problem STUB_DOWN=1)" = none
+
+# The sandbox content origin. The stub answers the main port as a healthy server; on the sandbox
+# port, /sandbox/health answers unless STUB_SANDBOX_DOWN, and the API is 404 unless STUB_SANDBOX_API.
+mkdir -p "$tmp/sbin"
+cat > "$tmp/sbin/curl" <<'CURL'
+#!/bin/sh
+code=
+for a in "$@"; do
+  [ "$prev" = -w ] && code=1
+  prev=$a; last=$a
+done
+case "$last" in
+  http://127.0.0.1:7377/*) printf '{"ok":true,"set_up":true,"password_set":true}' ;;
+  http://127.0.0.1:*/sandbox/health) [ -n "${STUB_SANDBOX_DOWN:-}" ] && exit 7; printf '{"ok":true}' ;;
+  http://127.0.0.1:*/api/v1/health)
+    [ -n "${STUB_SANDBOX_DOWN:-}" ] && { [ -n "$code" ] && printf '000'; exit 7; }
+    if [ -n "${STUB_SANDBOX_API:-}" ]; then [ -n "$code" ] && printf '200' || printf '{"ok":true}'
+    else [ -n "$code" ] && printf '404'; fi ;;
+  *) printf '{"ok":true}' ;;
+esac
+CURL
+chmod 755 "$tmp/sbin/curl"
+sandbox() { # sandbox [ENV=value...]: the verdict
+  env "$@" PATH="$tmp/sbin:$PATH" ANNOTARY_DATA="$tmp/data" ANNOTARY_ENV_FILE="$tmp/env" bash "$here/healthcheck.sh" 2>/dev/null
+}
+sandbox_problem() { # the "sandbox" problem's severity, or "none"
+  local sev
+  sev=$(sandbox "$@" | grep -o '"severity":"[a-z]*","check":"sandbox"' | head -n 1 | cut -d'"' -f4)
+  echo "${sev:-none}"
+}
+echo "ANNOTARY_URL=none" > "$tmp/env"
+check "no sandbox port, no sandbox check" test "$(sandbox_problem STUB_SANDBOX_DOWN=1)" = none
+check "no sandbox port, no sandbox in the verdict" test -z "$(sandbox STUB_SANDBOX_DOWN=1 | grep -i sandbox)"
+printf 'ANNOTARY_URL=none\nANNOTARY_SANDBOX_PORT=7378\nANNOTARY_SANDBOX_URL=https://annotary-sandbox.example.ts.net\n' > "$tmp/env"
+check "a sandbox that answers and serves no API is fine" test "$(sandbox_problem)" = none
+check "a sandbox that does not answer is a warning" test "$(sandbox_problem STUB_SANDBOX_DOWN=1)" = warning
+check "a sandbox that serves the API is critical" test "$(sandbox_problem STUB_SANDBOX_API=1)" = critical
+check "a sandbox that serves the API says so" grep -q 'sandbox listener serves the API' <<< "$(sandbox STUB_SANDBOX_API=1)"
+printf 'ANNOTARY_URL=none\nANNOTARY_SANDBOX_PORT=http\n' > "$tmp/env"
+check "a sandbox port that is not a number is critical" test "$(sandbox_problem)" = critical
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

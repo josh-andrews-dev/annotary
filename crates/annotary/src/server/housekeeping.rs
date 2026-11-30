@@ -97,12 +97,14 @@ pub fn is_stale_renderer(recorded: Option<&str>) -> bool {
     !is_current(recorded)
 }
 
-/// Run one tick at `now` (injectable for tests): auto-purge → blob GC → derived-blob cleanup.
+/// Run one tick at `now` (injectable for tests): auto-purge → blob GC → derived-blob cleanup →
+/// expired content sessions.
 pub fn tick(store: &Store, now: jiff::Timestamp) -> Result<Report, StoreError> {
     let started = Instant::now();
     let purged = store.auto_purge(now)?;
     let (gc_removed, gc_bytes) = store.gc_sweep(GC_GRACE)?;
     let derived = store.clean_derived(&is_stale_renderer, GC_GRACE)?;
+    store.sweep_content_sessions()?; // ADR 0003: expired `/s/{token}` capabilities
     Ok(Report { purged, gc_removed, gc_bytes, derived, took: started.elapsed() })
 }
 

@@ -31,7 +31,12 @@ pub struct AnswerView {
     pub at: String,
     /// The Question's digest on that Version (`None` for a Thread's Question).
     pub digest: Option<String>,
+    /// The words given with it (an Other…'s reason), at most [`NOTE_MAX`] characters.
+    pub note: Option<String>,
 }
+
+/// Longest note on an Answer, in characters.
+pub const NOTE_MAX: usize = 2000;
 
 impl AnswerView {
     pub fn brief(&self) -> AnswerBrief {
@@ -99,7 +104,7 @@ fn stored(conn: &rusqlite::Connection, doc_id: &str, n: u32) -> Result<(Option<V
 /// (rows given while a later Version was the head are left out).
 pub(crate) fn current_answers(conn: &rusqlite::Connection, doc_id: &str, upto: Option<u32>) -> Result<Vec<AnswerView>> {
     let mut stmt = conn.prepare(
-        "SELECT a.key, a.member_id, ms.handle, a.option, a.version, a.at, a.digest
+        "SELECT a.key, a.member_id, ms.handle, a.option, a.version, a.at, a.digest, a.note
          FROM answers a JOIN memberships ms ON ms.member_id = a.member_id
          WHERE a.doc_id = ?1 AND a.seq = (SELECT MAX(b.seq) FROM answers b
              WHERE b.doc_id = a.doc_id AND b.key = a.key AND b.member_id = a.member_id AND (?2 IS NULL OR b.version <= ?2))
@@ -114,13 +119,14 @@ pub(crate) fn current_answers(conn: &rusqlite::Connection, doc_id: &str, upto: O
             r.get::<_, i64>(4)? as u32,
             r.get::<_, String>(5)?,
             r.get::<_, Option<String>>(6)?,
+            r.get::<_, Option<String>>(7)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (key, member_id, handle, option, version, at, digest) = row?;
+        let (key, member_id, handle, option, version, at, digest, note) = row?;
         if let Some(option) = option {
-            out.push(AnswerView { key, member_id, handle, option, version, at, digest });
+            out.push(AnswerView { key, member_id, handle, option, version, at, digest, note });
         }
     }
     Ok(out)
@@ -205,7 +211,30 @@ impl Store {
         option: Option<&str>,
         version: u32,
     ) -> Result<AnswerOutcome> {
+        self.answer_with_note(by, doc_id, key, option, None, version)
+    }
+
+    /// [`Store::answer`] with the words of the Answer (`note`, at most [`NOTE_MAX`] characters;
+    /// withdrawing takes none). The same Option and note again writes nothing.
+    pub fn answer_with_note(
+        &self,
+        by: &str,
+        doc_id: &str,
+        key: &str,
+        option: Option<&str>,
+        note: Option<&str>,
+        version: u32,
+    ) -> Result<AnswerOutcome> {
         let key = key.trim();
+        let note = note.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+        if let Some(n) = &note {
+            if n.chars().count() > NOTE_MAX {
+                return Err(StoreError::InvalidAnswer(format!("note cannot exceed {NOTE_MAX} characters")));
+            }
+            if option.is_none() {
+                return Err(StoreError::InvalidAnswer("cannot include a note when withdrawing an answer".into()));
+            }
+        }
         self.tx(|tx| {
             let deleted: Option<Option<String>> =
                 tx.query_row("SELECT deleted_at FROM documents WHERE id = ?1", [doc_id], |r| r.get(0)).optional()?;
@@ -270,20 +299,21 @@ impl Store {
                     (key.to_string(), option, Some(question.digest.clone()))
                 }
             };
-            let current: Option<Option<String>> = tx
+            let current: Option<(Option<String>, Option<String>)> = tx
                 .query_row(
-                    "SELECT option FROM answers WHERE doc_id = ?1 AND key = ?2 AND member_id = ?3 ORDER BY seq DESC LIMIT 1",
+                    "SELECT option, note FROM answers WHERE doc_id = ?1 AND key = ?2 AND member_id = ?3 ORDER BY seq DESC LIMIT 1",
                     params![doc_id, key, by],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
-            if current.clone().flatten() == option {
+            let (was, was_note) = current.unwrap_or((None, None));
+            if was == option && (option.is_none() || was_note == note) {
                 return Ok(AnswerOutcome { key, option, changed: false, version: head });
             }
             let now = time::now();
             tx.execute(
-                "INSERT INTO answers(doc_id, key, member_id, option, version, digest, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![doc_id, key, by, option, head as i64, digest, now],
+                "INSERT INTO answers(doc_id, key, member_id, option, version, digest, at, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![doc_id, key, by, option, head as i64, digest, now, note],
             )?;
             crate::docs::bump_activity(tx, doc_id, &now)?;
             append_event(
@@ -291,7 +321,11 @@ impl Store {
                 Some(by),
                 "question.answered",
                 Some(doc_id),
-                serde_json::json!({ "key": key, "option": option, "version": head }),
+                if note.is_some() {
+                    serde_json::json!({ "key": key, "option": option, "version": head, "note": true })
+                } else {
+                    serde_json::json!({ "key": key, "option": option, "version": head })
+                },
             )?;
             Ok(AnswerOutcome { key, option, changed: true, version: head })
         })

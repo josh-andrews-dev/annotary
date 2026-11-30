@@ -14,6 +14,9 @@ pub const ASSET_MAX: u64 = 100 * 1024 * 1024;
 /// do not count; the Markdown does not count (it has its own cap).
 pub const VERSION_MAX: u64 = 500 * 1024 * 1024;
 
+/// Most files one site Version holds (ADR 0003).
+pub const SITE_MAX_FILES: usize = 500;
+
 /// Human form for messages: `2 MB`, `100 MB`, `500 MB`, `1.5 MB`, `900 KB`, `12 B`.
 pub fn human_size(bytes: u64) -> String {
     const KB: u64 = 1024;

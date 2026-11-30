@@ -77,6 +77,7 @@ Upload a Version. The heavy verb by design: hashes, scans assets, records image/
 converts HEIC/AVIF/TIFF/BMP to web derivatives, re-anchors every Thread, renders HTML — then commits.
 
 Usage: annotary push FILE.md [options]
+       annotary push DIR/ | PAGE.html [options]     (a static HTML site)
 
   -m, --message MSG        Version message
       --doc DOC            Bind this file to an existing Document (writes the Sidecar); default:
@@ -88,6 +89,8 @@ Usage: annotary push FILE.md [options]
       --force              Push even if the Sidecar is from another Document id (rebinds it to --doc)
       --discard-head-changes  Push over the changes the head made since your pull (warns; logged)
       --discard-answers    Push although the Decided cells leave out answers given on head (warns; logged)
+      --entry PATH         Entry page relative to site root (default: index.html or the given page)
+      --bundle-externals   Download external files into _vendor/ so the site runs offline
 
 Prints one line: `NAME  ID  vN` (or `vN (same content as vK)` / `already vN` when nothing changed);
 on a TTY the web URL follows. Progress and warnings go to stderr (`assets: …`, `threads: … re-anchored`).
@@ -109,6 +112,12 @@ Decisions table (columns Decision, Options, Decided): each row is a Question rea
 tap. A bad row is a warning (--strict refuses). Answers given on head must be in the Decided cells
 (`pull` writes them in): a row kept with its options and an empty cell is refused, exit 5
 `answers_missing`, with the rows to put in. A removed row or changed options passes with a note.
+
+HTML site (a folder or one of its .html pages): pushes up to 500 files, skipping .git,
+node_modules, .DS_Store, and *.annotary. The Name is the folder's name; the Sidecar sits
+beside the folder. Pages run offline in a sandbox: loading a file from the network warns
+(--strict refuses; --bundle-externals downloads it). annotary.questions.json at the root
+declares the site's Questions; `pull` writes the answers into it.
 
 $ annotary pull --help
 Usage: annotary pull DOC [options]
@@ -144,6 +153,8 @@ Usage: annotary thread <cmd> DOC [ID] [options]
       --version N          Assert head is N (exit 5 if not) — never comment on content you haven't seen
       --markup PNG --strokes JSON   Attach a Markup (the app draws them; for tests and tools); -m optional
       --ask LABEL          Ask a Question (2 to 6 --ask): answered with a tap, `answer DOC tN A`
+  new DOC --page PATH -m MSG  A Thread on a site page (e.g., about.html);
+                           add --selector SEL or --quote TEXT to pin an element or text
   reply DOC ID -m MSG      Reply; MSG may be '-' for stdin (--markup PNG --strokes JSON as for new)
       --resolve            …and resolve in the same call
   resolve DOC ID | reopen DOC ID
@@ -155,6 +166,7 @@ List columns: ID  AUTHOR  ANCHOR  BODY  REPLIES  AGE
            vN:L refined "exact quote"  — text under it changed; `show` prints the current text
            vN:L orphaned "exact quote" — span gone (vN:L is its last valid placement)
            document | asset REF
+           page PATH | vN:PATH "quote" — a site page or a pin on one
 Body is the root Comment, first 120 chars, newlines collapsed. `--json` for full bodies.
 [markup] = a Comment holds a Markup: a PNG of the page with ink on it (`show --markup DIR`).
 Bodies are Markdown, no embeds. 100,000-char cap per Document (exit 5 with the count when hit).

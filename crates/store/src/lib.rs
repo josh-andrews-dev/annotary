@@ -58,6 +58,8 @@ pub mod questions;
 // ---- ticket 09 ----
 pub mod render;
 // ---- end ticket 09 ----
+// ADR 0003: static HTML sites (manifest checks, diff, HTML anchors, content sessions).
+pub mod site;
 // CMD-1: the server's rotating consistent snapshots under DATA_DIR/snapshots/.
 pub mod snapshots;
 #[cfg(feature = "stmt-count")]

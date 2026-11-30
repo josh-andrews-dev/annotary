@@ -45,6 +45,8 @@ pub const SHOW_FIELDS: FieldSpec = FieldSpec {
         "same_as",
         "deleted",
         "url",
+        "kind",
+        "pages",
     ],
     default: &[
         "name",
@@ -66,6 +68,26 @@ pub const STATUS_FIELDS: FieldSpec = FieldSpec {
     all: &["name", "id", "version", "action", "open_threads", "mentions_me", "seq", "vault", "deleted"],
     default: &["name", "id", "version", "action", "open_threads", "mentions_me", "seq"],
 };
+
+/// A site's pages on its head, the entry first (empty for Markdown; read only when it is a site).
+fn site_pages(api: &crate::client::Api, id: &str, d: &Value) -> CliResult<Vec<String>> {
+    if d["kind"].as_str() != Some("site") {
+        return Ok(Vec::new());
+    }
+    let v = api.get(&format!("/api/v1/docs/{id}/versions/{}", d["version"].as_u64().unwrap_or(0)))?;
+    let entry = v["entry_path"].as_str().unwrap_or("").to_string();
+    let mut pages: Vec<String> = v["manifest"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["type"].as_str().is_some_and(annotary_store::site::is_html_type))
+        .filter_map(|e| e["ref"].as_str().map(str::to_string))
+        .filter(|p| *p != entry)
+        .collect();
+    pages.sort();
+    pages.insert(0, entry);
+    Ok(pages)
+}
 
 /// Resolve DOC for `show`/`status`: deleted Documents are hidden unless asked for.
 fn resolve_visible(ctx: &Ctx, api: &crate::client::Api, doc: &str, deleted: bool) -> CliResult<Value> {
@@ -120,6 +142,8 @@ pub fn show(ctx: &Ctx, a: ShowArgs) -> CliResult<()> {
         rec.insert("questions".into(), json!(questions));
         rec.insert("same_as".into(), d["same_as"].clone());
         rec.insert("deleted".into(), json!(!d["deleted_at"].is_null()));
+        rec.insert("kind".into(), json!(d["kind"].as_str().unwrap_or("markdown"))); // ADR 0003
+        rec.insert("pages".into(), json!(site_pages(&api, &id, &d)?));
         // ticket 18: the public link when the server has one; `url` is in `all` only, so `health`
         // is asked only when `--json …,url` names it.
         if matches!(&ctx.out.json, Some(crate::output::JsonMode::Fields(f)) if f.iter().any(|x| x == "url")) {
@@ -147,6 +171,11 @@ pub fn show(ctx: &Ctx, a: ShowArgs) -> CliResult<()> {
         ctx.out.line(&format!("{}  {}", fields.join("  "), api.display_link(&id))); // ticket 18: public link
     } else {
         ctx.out.line(&fields.join("\t"));
+    }
+    // ADR 0003: a site lists its pages (what `thread new --page` takes), its entry first.
+    if d["kind"].as_str() == Some("site") {
+        let pages = site_pages(&api, &id, &d)?;
+        ctx.out.line(&format!("pages: {}", pages.join(" ")));
     }
     if let Some(line) = super::questions::show_line(&questions) {
         ctx.out.line(&line);

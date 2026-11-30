@@ -11,6 +11,10 @@
 #                          store holds when they fill in a key the env file lacks
 #   --owner-handle NAME, --owner-name NAME    the owner first-run setup makes (default: the account)
 #   --tailscale-service svc:NAME              serve this Tailscale Service to the server (default: none)
+#   --sandbox-port PORT    the sandbox content origin's loopback port (ANNOTARY_SANDBOX_PORT; default: none)
+#   --sandbox-url URL|none the public origin browsers use for it (ANNOTARY_SANDBOX_URL; default: none)
+#   --sandbox-tailscale-service svc:NAME      serve this Tailscale Service to the sandbox port; needs a
+#                                             port, from --sandbox-port or the env file
 #
 # vX.Y.Z downloads annotary-<target>.tar.gz and its .sha256 over HTTPS only, redirects too, from the
 # GitHub release (ANNOTARY_RELEASE_BASE overrides where) and refuses to go on unless the SHA-256
@@ -49,7 +53,12 @@
 #      store.failed-<UTC stamp> (kept, never deleted) and untars the export into a fresh store/
 #      (750, the user's) before it starts annotary.prev (docs/ops-health-check.md P7);
 #   5. with --tailscale-service, that Service (https on 443) is pointed at 127.0.0.1:7377, once
-#      this host is a tagged node; until then it says so and goes on.
+#      this host is a tagged node; until then it says so and goes on. --sandbox-tailscale-service
+#      does the same for 127.0.0.1:<the sandbox port>.
+#
+# The sandbox settings are optional: --sandbox-port and --sandbox-url are added to the env file like
+# --url (only where it lacks them), and serve reads them from there (clap `env`). Without them the
+# env file, the unit and step 5 are as they were.
 #
 # No firewall rule: nothing listens beyond loopback. deploy/test_install_linux.sh runs it with
 # stubs: CD_ROOT prefixes every path, SYSTEMCTL, RUNUSER, CURL, TAR, TAILSCALE replace the commands,
@@ -59,6 +68,7 @@ set -euo pipefail
 usage() {
   echo "usage: install-linux.sh vX.Y.Z | --binary FILE --src DIR  [--url URL|none] [--link-base URL|none]" >&2
   echo "       [--accept-new-url] [--owner-handle NAME] [--owner-name NAME] [--tailscale-service svc:NAME]" >&2
+  echo "       [--sandbox-port PORT] [--sandbox-url URL|none] [--sandbox-tailscale-service svc:NAME]" >&2
   exit 1
 }
 say() { echo "annotary: $*" >&2; }
@@ -71,6 +81,9 @@ want_link=
 owner_handle=
 owner_name=
 ts_service=
+sandbox_port=
+sandbox_url=
+sandbox_ts_service=
 accept_new_url=0
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || case "$1" in v[0-9]* | --accept-new-url) ;; *) usage ;; esac
@@ -84,6 +97,9 @@ while [ $# -gt 0 ]; do
     --owner-handle) owner_handle=$2; shift 2 ;;
     --owner-name) owner_name=$2; shift 2 ;;
     --tailscale-service) ts_service=$2; shift 2 ;;
+    --sandbox-port) sandbox_port=$2; shift 2 ;;
+    --sandbox-url) sandbox_url=$2; shift 2 ;;
+    --sandbox-tailscale-service) sandbox_ts_service=$2; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -130,6 +146,22 @@ fi
 [ -z "$owner_handle" ] || [[ $owner_handle =~ ^[a-z0-9][a-z0-9-]*$ ]] || { say "--owner-handle '$owner_handle' is not a handle"; exit 1; }
 env_has ANNOTARY_URL || [ -n "$want_url" ] ||
   { say "$env_file has no ANNOTARY_URL: give --url with the URL other devices use, or --url none"; exit 1; }
+[ -z "$sandbox_url" ] || check_url --sandbox-url "$sandbox_url"
+if [ -n "$sandbox_port" ]; then
+  if ! [[ $sandbox_port =~ ^[1-9][0-9]{0,4}$ ]] || [ "$sandbox_port" -gt 65535 ]; then
+    say "--sandbox-port '$sandbox_port' is not a port (1-65535)"
+    exit 1
+  fi
+  [ "$sandbox_port" != "$port" ] || { say "--sandbox-port $sandbox_port is the server's own port; give another"; exit 1; }
+fi
+if [ -n "$sandbox_ts_service" ]; then
+  [[ $sandbox_ts_service =~ ^svc:[a-z0-9-]+$ ]] ||
+    { say "--sandbox-tailscale-service '$sandbox_ts_service' is not svc:NAME"; exit 1; }
+  [ "$sandbox_ts_service" != "$ts_service" ] ||
+    { say "--sandbox-tailscale-service $sandbox_ts_service is the server's own Service; give another"; exit 1; }
+  [ -n "$sandbox_port" ] || env_has ANNOTARY_SANDBOX_PORT ||
+    { say "--sandbox-tailscale-service needs a sandbox port: give --sandbox-port, or put ANNOTARY_SANDBOX_PORT in $env_file"; exit 1; }
+fi
 
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
@@ -281,6 +313,8 @@ add_env() { # add_env <key> <value>
 chmod 600 "$env_file"
 add_env ANNOTARY_URL "$want_url"
 add_env ANNOTARY_LINK_BASE "${want_link:-none}"
+add_env ANNOTARY_SANDBOX_PORT "$sandbox_port"
+add_env ANNOTARY_SANDBOX_URL "$sandbox_url"
 install -d -m 755 "$unit_dir"
 
 # CMD-23: does NEW_BINARY migrate the store? The store's schema comes from store/meta.json, which
@@ -468,14 +502,22 @@ fi
 trap - INT TERM HUP
 say "$want is running ($unit, 127.0.0.1:$port)"
 
-# 5. The Tailscale Service. A tagged node is what Tailscale needs to host a Service.
-[ -n "$ts_service" ] || exit 0
-if $tailscale status --peers=false --json 2>/dev/null | grep -q '"Tags": *\['; then
-  if $tailscale serve --service="$ts_service" --https=443 --bg --yes "http://127.0.0.1:$port" >&2; then
-    say "Tailscale Service $ts_service serves 127.0.0.1:$port"
+# 5. The Tailscale Services. A tagged node is what Tailscale needs to host a Service.
+# serve_service <svc:NAME> <loopback port>
+serve_service() {
+  if $tailscale serve --service="$1" --https=443 --bg --yes "http://127.0.0.1:$2" >&2; then
+    say "Tailscale Service $1 serves 127.0.0.1:$2"
   else
-    say "warning: tailscale serve --service=$ts_service failed (docs/ops-health-check.md P3)"
+    say "warning: tailscale serve --service=$1 failed (docs/ops-health-check.md P3)"
   fi
+}
+[ -n "$ts_service" ] || [ -n "$sandbox_ts_service" ] || exit 0
+if $tailscale status --peers=false --json 2>/dev/null | grep -q '"Tags": *\['; then
+  [ -z "$ts_service" ] || serve_service "$ts_service" "$port"
+  # The port systemd hands serve: the env file's, which a value already there wins over --sandbox-port.
+  [ -z "$sandbox_ts_service" ] || serve_service "$sandbox_ts_service" "$(env_value ANNOTARY_SANDBOX_PORT)"
 else
-  say "warning: this host is not a tagged Tailscale node, so $ts_service is not served yet (docs/ops-health-check.md P3)"
+  for svc in ${ts_service:+"$ts_service"} ${sandbox_ts_service:+"$sandbox_ts_service"}; do
+    say "warning: this host is not a tagged Tailscale node, so $svc is not served yet (docs/ops-health-check.md P3)"
+  done
 fi

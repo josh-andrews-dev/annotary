@@ -284,6 +284,16 @@ impl From<StoreError> for ApiError {
                 err
             }
             // ---- end Questions ----
+            // ---- ADR 0003: HTML sites ----
+            StoreError::KindMismatch { .. } => ApiError::new(StatusCode::CONFLICT, "kind_mismatch", e.to_string())
+                .hint("push sites to site Documents and Markdown to Markdown Documents; omit --doc to create a new Document"),
+            StoreError::PageNotOnHead { ref available, .. } => {
+                let mut err = ApiError::new(StatusCode::CONFLICT, "page_not_on_head", e.to_string())
+                    .hint("PATH must match a page on head (run `annotary show DOC` to list pages)");
+                err.extra = Some(Box::new(json!({ "pages": available })));
+                err
+            }
+            // ---- end ADR 0003 ----
             StoreError::NotSetUp => ApiError::internal("store is not set up"),
             other => {
                 tracing::error!("store error: {other}");

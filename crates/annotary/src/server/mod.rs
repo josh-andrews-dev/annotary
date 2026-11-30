@@ -46,6 +46,8 @@ pub mod prefs;
 // ---- ticket 09 ----
 pub mod render;
 // ---- end ticket 09 ----
+// ADR 0003: the content origin of static HTML sites (`/s/{token}/…`, content sessions).
+pub mod sandbox;
 // CMD-23: the Settings screen (sidebar of groups, scope picker, the owner pages' frame).
 pub mod settings_page;
 pub mod sidecar;
@@ -199,6 +201,27 @@ pub async fn run(
     data_dir: PathBuf,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    run_with(store, listener, Sandbox::default(), server_json_path, data_dir, shutdown).await
+}
+
+/// ADR 0003: the site content origin `serve` was given: its public URL (`--sandbox-url`) and
+/// its own loopback listener (`--sandbox-port`), each optional.
+#[derive(Default)]
+pub struct Sandbox {
+    pub url: Option<String>,
+    pub listener: Option<TcpListener>,
+}
+
+/// [`run`] with a sandbox: a listener of its own serves only the content routes
+/// (`sandbox::router`) and stops with the main one, within `DRAIN_MAX` of the signal.
+pub async fn run_with(
+    store: Arc<Store>,
+    listener: TcpListener,
+    sandbox: Sandbox,
+    server_json_path: PathBuf,
+    data_dir: PathBuf,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
     let addr = listener.local_addr()?;
     let url = url_for(addr);
     let started_at = annotary_store::time::now();
@@ -207,7 +230,23 @@ pub async fn run(
     // CMD-1: a snapshot now, then every 15 min, for the backup to copy whole.
     let snapshotter =
         tokio::spawn(snapshots::ticker(store.clone(), info.data_dir.clone(), snapshots::interval_from_env()));
-    let state = AppState::new(store, url.clone(), started_at);
+    let sandbox_url = match (&sandbox.url, &sandbox.listener) {
+        (Some(u), _) => Some(u.clone()),
+        (None, Some(l)) => Some(url_for(l.local_addr()?)),
+        (None, None) => None,
+    };
+    let state = AppState::new(store, url.clone(), started_at).with_sandbox(sandbox_url, sandbox.listener.is_some());
+    // ADR 0003: the sandbox listener, stopped by the same shutdown flag as the long-polls.
+    let sandbox_task = sandbox.listener.map(|l| {
+        let mut stop = state.shutdown.clone();
+        let app = sandbox::router(state.clone());
+        tokio::spawn(async move {
+            let serve = axum::serve(l, app).with_graceful_shutdown(async move {
+                let _ = stop.wait_for(|s| *s).await;
+            });
+            let _ = serve.await;
+        })
+    });
     // ---- ticket 13: the hourly housekeeping ticker lives and dies with the listener ----
     let ticker = tokio::spawn(housekeeping::ticker(state.clone(), housekeeping::interval_from_env()));
     // ---- end ticket 13 ----
@@ -241,6 +280,10 @@ pub async fn run(
             Ok(())
         }
     };
+    if let Some(t) = sandbox_task {
+        // The flag is up by now; a connection still open past the drain is dropped.
+        let _ = tokio::time::timeout(DRAIN_MAX, t).await;
+    }
     ticker.abort(); // ticket 13
     snapshotter.abort(); // CMD-1
     ServerJson::remove(&server_json_path);

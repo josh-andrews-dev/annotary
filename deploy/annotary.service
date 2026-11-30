@@ -5,7 +5,13 @@
 #   ANNOTARY_URL=https://annotary.example.ts.net    the URL other devices use, or none
 #   ANNOTARY_LINK_BASE=none                         the link relay's base, or none
 #
-# It needs both. Without the file the unit does not start. Without a key, or with an empty value,
+# Optional, read by serve from the environment itself (no flag here), so the unit runs as before
+# without them:
+#
+#   ANNOTARY_SANDBOX_PORT=7378                      a second loopback listener for site snapshots
+#   ANNOTARY_SANDBOX_URL=https://annotary-sandbox.example.ts.net   the origin browsers use for it
+#
+# It needs the first two. Without the file the unit does not start. Without a key, or with an empty value,
 # `--url` gets an empty value, which serve takes as "clear": so the installer treats that as missing
 # and refuses or fills it in, its start check fails on it, and the health check is critical for it.
 #

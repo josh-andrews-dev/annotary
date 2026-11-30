@@ -5,6 +5,7 @@
 //! id             8-char base32 Document id
 //! vault          Vault name
 //! base_version   the Version the sibling .md is
+//! kind, entry    a site's `site` and entry file (ADR 0003; absent for Markdown)
 //! members        {handle: {id, name}} for every handle referenced
 //! versions[]     {number, name, hash, by, at, message?}
 //! assets[]       {ref, hash, size, type, missing?, via?}   for base_version
@@ -33,6 +34,12 @@ pub struct Sidecar {
     pub id: String,
     pub vault: String,
     pub base_version: u32,
+    /// ADR 0003: `site` for a static HTML site (absent for Markdown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// A site's entry file at `base_version` (`index.html`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
     /// `{handle: {id, name}}` in the order the server lists them (creation order).
     #[serde(default, skip_serializing_if = "Members::is_empty")]
     pub members: Members,
@@ -58,6 +65,9 @@ pub struct AnswerEntry {
     pub option: String,
     pub version: u32,
     pub at: String,
+    /// The words given with the Answer (an Other…'s reason), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Ordered `handle → {id, name}` table (a JSON object; insertion order kept so the file is
@@ -198,7 +208,7 @@ pub struct ActionEvent {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub id: String,
-    /// `span | document | asset`.
+    /// `span | document | asset | html_pin | html_page`.
     pub subject: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
@@ -274,7 +284,7 @@ pub struct Resolution {
     pub version: u32,
 }
 
-/// A span or asset Anchor.
+/// A span, asset or HTML (`html_pin` / `html_page`) Anchor.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Anchor {
     pub original: Placement,
@@ -301,6 +311,44 @@ pub struct Placement {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exact: Option<String>,
+    // ---- HTML sites (ADR 0003): `html_pin` / `html_page` placements ----
+    /// The site file the Thread is on (`about.html`); on `current`/`history` too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The page's `#route` (hash routing) when it was pinned, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    /// A CSS selector of the pinned element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_name: Option<String>,
+    /// The pinned element's text (whitespace collapsed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where in the element: permille of its box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<Point>,
+    /// W3C TextQuoteSelector of the pinned text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<TextQuote>,
+}
+
+/// A point inside an element's box, in permille (0 to 1000) of its width and height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Point {
+    pub x: u32,
+    pub y: u32,
+}
+
+/// The W3C Web Annotation TextQuoteSelector: the quoted text and a little context around it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextQuote {
+    pub exact: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
 }
 
 pub(crate) fn is_false(b: &bool) -> bool {

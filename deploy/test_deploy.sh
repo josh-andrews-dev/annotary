@@ -118,6 +118,12 @@ check "build installs the built binary with the settings" \
 deploy DEPLOY_SOURCE=build "ANNOTARY_OWNER_NAME=Rowan Vale" ANNOTARY_OWNER_HANDLE=rowan ANNOTARY_TAILSCALE_SERVICE=svc:annotary
 check "owner and Service settings reach the installer, quoted" \
   grep_q '--owner-handle rowan --owner-name Rowan\\ Vale --tailscale-service svc:annotary' "$log"
+deploy DEPLOY_SOURCE=build ANNOTARY_SANDBOX_PORT=7378 ANNOTARY_SANDBOX_URL=https://annotary-sandbox.example.ts.net \
+  ANNOTARY_SANDBOX_TAILSCALE_SERVICE=svc:annotary-sandbox
+check "sandbox settings reach the installer" \
+  grep_q '--sandbox-port 7378 --sandbox-url https://annotary-sandbox.example.ts.net --sandbox-tailscale-service svc:annotary-sandbox' "$log"
+deploy DEPLOY_SOURCE=build
+check "no sandbox settings, no sandbox flags" test "${log#*--sandbox}" = "$log"
 deploy DEPLOY_SOURCE=sideways
 check "an unknown source refuses" test "$rc" -eq 1
 deploy DEPLOY_SOURCE=release SERVER_SSH=

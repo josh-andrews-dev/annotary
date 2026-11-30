@@ -59,6 +59,11 @@ pub fn validate(blobs: &BlobStore, md_hash: &str, manifest: &Value) -> Result<Va
     if md_size > MARKDOWN_MAX {
         return Err(StoreError::TooLarge { what: "the Markdown".into(), size: md_size, max: MARKDOWN_MAX });
     }
+    validate_entries(blobs, manifest)
+}
+
+/// The entry checks of [`validate`] without the Markdown blob (a site's files, ADR 0003).
+pub fn validate_entries(blobs: &BlobStore, manifest: &Value) -> Result<Validated> {
     let entries = manifest.as_array().ok_or_else(|| invalid("manifest must be an array"))?;
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut out = Vec::with_capacity(entries.len());

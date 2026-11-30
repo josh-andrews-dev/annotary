@@ -383,6 +383,8 @@ pub async fn settings(State(st): State<AppState>, auth: Auth) -> Result<Json<Val
         "public_url": st.store.public_url()?,
         "link_base": st.store.link_base()?,
         // ---- end ticket 18 ----
+        // ADR 0003: `serve --sandbox-url` (null = site content shares this host)
+        "sandbox_url": st.sandbox.url,
     })))
 }
 

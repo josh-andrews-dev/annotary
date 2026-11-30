@@ -147,6 +147,13 @@ pub enum StoreError {
     #[error("{name}: {} answered on the head {} not in the Decided cells", missing.iter().map(|m| m.key.as_str()).collect::<Vec<_>>().join(", "), if missing.len() == 1 { "is" } else { "are" })]
     AnswersMissing { name: String, missing: Vec<annotary_renderer::questions::Unrecorded> },
     // ---- end Questions ----
+    // ---- HTML sites (ADR 0003) ----
+    /// A push of the other kind onto a Document (a site onto Markdown, or the reverse).
+    #[error("Document {doc} is {kind}; this push is {pushed}")]
+    KindMismatch { doc: String, kind: &'static str, pushed: &'static str },
+    #[error("no page {path} on head v{head}{}", if available.is_empty() { String::new() } else { format!(" — pages: {}", available.join(", ")) })]
+    PageNotOnHead { path: String, head: u32, available: Vec<String> },
+    // ---- end HTML sites ----
     #[error("failpoint triggered")]
     Failpoint,
     #[error("password hashing failed: {0}")]

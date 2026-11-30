@@ -127,6 +127,19 @@ fn fresh_doc(ts: &TestServer, vault: &str) -> String {
     ts.store.create_document(&ts.owner_id, &v.id, PushInput::new(format!("m{n}"), hash)).unwrap().id
 }
 
+/// ADR 0003: a site Document (one page) in `vault`.
+fn fresh_site(ts: &TestServer, vault: &str) -> String {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let page = format!("<p>site {n}</p>");
+    let (hash, _) = ts.store.put_blob(page.as_bytes()).unwrap();
+    let v = ts.store.vault_by_name(vault).unwrap().unwrap();
+    let mut input = PushInput::new(format!("s{n}"), hash.clone());
+    input.kind = annotary_store::DocKind::Site;
+    input.entry_path = Some("index.html".into());
+    input.manifest = json!([{ "ref": "index.html", "hash": hash, "type": "text/html" }]);
+    ts.store.create_document(&ts.owner_id, &v.id, input).unwrap().id
+}
+
 fn deleted_doc(ts: &TestServer, vault: &str) -> String {
     let id = fresh_doc(ts, vault);
     ts.store.delete_document(&ts.owner_id, &id).unwrap();
@@ -522,6 +535,17 @@ fn endpoints() -> Vec<Endpoint> {
             send(ts, "PUT", &format!("/api/v1/docs/{id}/questions/t1/answer"), tok(c).as_deref(), Some(&body))
         }),
         // ---- end Questions ----
+        // ---- ADR 0003: content sessions and the content routes (the token is the capability) ----
+        ep("POST docs/{id}/content-session", Need::Right(Right::Read), move |ts, c, v| {
+            let id = fresh_site(ts, v);
+            send(ts, "POST", &format!("/api/v1/docs/{id}/content-session"), tok(c).as_deref(), Some(&json!({})))
+        }),
+        ep("GET /s/{token}/{path}", Need::Public, move |ts, c, v| {
+            let id = fresh_site(ts, v);
+            let s = ts.store.create_content_session(&ts.owner_id, &id, 1).unwrap();
+            send(ts, "GET", &format!("/s/{}/index.html", s.token), tok(c).as_deref(), None)
+        }),
+        // ---- end ADR 0003 ----
         ep("POST threads/t1/resolve", Need::Right(Right::Comment), move |ts, c, v| {
             let id = doc_with_thread(ts, v, &ts.owner_id);
             send(ts, "POST", &format!("/api/v1/docs/{id}/threads/t1/resolve"), tok(c).as_deref(), None)

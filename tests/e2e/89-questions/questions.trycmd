@@ -72,7 +72,7 @@ t1	open	@scribe	document	created v1 [..]
   asks: A "Yes" B "Wait a week" · B@rowan
 
 $ annotary -p rowan show qa-plan --json questions
-{"questions":[{"key":"D1","source":"table","options":[{"id":"A","place":{"a":10,"b":10,"block":"li"}},{"id":"B","place":{"a":11,"b":11,"block":"li"}}],"rec":"A","row":5,"place":{"a":8,"b":8,"block":"h2"},"lines":[8,11],"answers":[{"by":"rowan","option":"A","at":"[..]","version":1},{"by":"scribe","option":"B","at":"[..]","version":1}]},{"key":"D2","source":"table","options":[{"id":"A","place":{"a":15,"b":15,"block":"li"}},{"id":"B","place":{"a":16,"b":16,"block":"li"}},{"id":"C","place":{"a":17,"b":17,"block":"li"}}],"rec":"B","row":6,"place":{"a":13,"b":13,"block":"h2"},"lines":[13,17],"answers":[{"by":"scribe","option":"C","at":"[..]","version":1}]},{"key":"t1","source":"thread","options":[{"id":"A","label":"Yes"},{"id":"B","label":"Wait a week"}],"thread":"t1","answers":[{"by":"rowan","option":"B","at":"[..]","version":1}]}]}
+{"questions":[{"key":"D1","source":"table","title":"Where the service runs","options":[{"id":"A","text":"The existing box","place":{"a":10,"b":10,"block":"li"}},{"id":"B","text":"A new VM","place":{"a":11,"b":11,"block":"li"}}],"rec":"A","row":5,"place":{"a":8,"b":8,"block":"h2"},"lines":[8,11],"answers":[{"by":"rowan","option":"A","at":"[..]","version":1},{"by":"scribe","option":"B","at":"[..]","version":1}]},{"key":"D2","source":"table","title":"Which region","options":[{"id":"A","text":"us-east","place":{"a":15,"b":15,"block":"li"}},{"id":"B","text":"eu-west","place":{"a":16,"b":16,"block":"li"}},{"id":"C","text":"us-west","place":{"a":17,"b":17,"block":"li"}}],"rec":"B","row":6,"place":{"a":13,"b":13,"block":"h2"},"lines":[13,17],"answers":[{"by":"scribe","option":"C","at":"[..]","version":1}]},{"key":"t1","source":"thread","title":"Ship on Friday?","options":[{"id":"A","label":"Yes","text":"Yes"},{"id":"B","label":"Wait a week","text":"Wait a week"}],"thread":"t1","answers":[{"by":"rowan","option":"B","at":"[..]","version":1}]}]}
 
 $ sh edit-qa.sh
 
@@ -100,7 +100,7 @@ $ annotary -p rowan answer qa-plan D1 B
 error: D1 is decided in the Document ("A (@rowan), B (@scribe)"); its controls are closed — the Version records the decision; change the Decided cell in a new Version to reopen it
 
 $ annotary answer --help
-Usage: annotary answer DOC KEY OPTION|none [--vault NAME]
+Usage: annotary answer DOC KEY OPTION|none [--vault NAME] [--note TEXT]
 
 KEY is a row of the Document's decisions table (a table with Decision, Options and Decided columns:
 D4) or a Thread that asks a Question (t7, from `thread new … --ask`). OPTION is an option id (A), a
@@ -108,6 +108,7 @@ Thread Question's label, `other` (say what in the Question's Thread) or `none` t
 One answer per Member; answering again replaces it. An answer is not a mention: it wakes nobody.
 `show DOC` prints them (`questions: D4=B D5=-`); `pull` writes the head's into the Decided cells.
 Exit 5 when the Question is decided (its Decided cell is filled) or head moved. Needs `comment`.
+`--note TEXT` adds a note to your answer (e.g., why you chose Other; up to 2,000 characters).
 Prints `KEY  OPTION`; `--json` → {key,option,changed,version}.
 
 ```

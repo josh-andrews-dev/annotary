@@ -19,6 +19,10 @@
 //!   the head Markdown, verifies the range exists there (and that head is `--version N`, exit 5
 //!   otherwise) before posting; the server re-checks and freezes the quote. `--asset REF`
 //!   anchors a whole-Asset Thread by the Asset's content hash (ticket 07).
+//! - `thread new DOC --page PATH [--selector SEL] [--quote TEXT] -m MSG` (ADR 0003): a Thread on
+//!   a site page (`html_page`), or pinned to an element / text on it (`html_pin`); the anchor
+//!   column reads `page about.html` / `v2:index.html "quote"`, and `thread show` adds `pin:` and
+//!   `text:` lines.
 //! - `thread new … --ask LABEL --ask LABEL` asks a Question (2 to 6 labels; Options `A`, `B`, …;
 //!   its key is the Thread id); `thread show` prints `asks: A "…" B "…" · A@rowan` and, for a
 //!   Document Question's Thread, `question: D4`.
@@ -136,6 +140,15 @@ pub struct NewArgs {
     /// Ask a Question: one short answer per --ask (2 to 6), answered with a tap (`answer DOC tN A`)
     #[arg(long = "ask", value_name = "LABEL")]
     pub ask: Vec<String>,
+    /// Start a Thread on a site page, given as its path in the site (e.g., about.html)
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["range", "document", "asset"])]
+    pub page: Option<String>,
+    /// With --page: pin the element matched by this CSS selector
+    #[arg(long, value_name = "SEL", requires = "page")]
+    pub selector: Option<String>,
+    /// With --page: pin this text on the page (matched by text in later Versions)
+    #[arg(long, value_name = "TEXT", requires = "page")]
+    pub quote: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -381,6 +394,15 @@ pub fn anchor_cell(t: &Value, full: bool) -> String {
         return format!("asset {r}");
     }
     let status = current["status"].as_str().unwrap_or("anchored");
+    // ADR 0003: a site page (`page about.html`) or a pin on one (`v2:index.html "Ship faster"`).
+    if let Some(path) = original["path"].as_str() {
+        let flag = if status == "anchored" { String::new() } else { format!(" {status}") };
+        if t["subject"].as_str() == Some("html_page") {
+            return format!("page {path}{flag}");
+        }
+        let what = pin_words(original);
+        return format!("v{}:{path}{flag} {what}", current["version"].as_u64().unwrap_or(0));
+    }
     let place = current;
     let version = place["version"].as_u64().unwrap_or(0);
     let range = place["range"].as_str().unwrap_or("");
@@ -409,6 +431,21 @@ pub fn anchor_json(t: &Value) -> Value {
     }
     let status = current["status"].as_str().unwrap_or("anchored");
     let mut m = Map::new();
+    // ADR 0003: `{version, page, status, route?, selector?, quote?}` for a site Thread.
+    if let Some(path) = original["path"].as_str() {
+        m.insert("version".into(), current["version"].clone());
+        m.insert("page".into(), json!(path));
+        m.insert("status".into(), json!(status));
+        for k in ["route", "selector", "tag_name", "text", "point"] {
+            if !original[k].is_null() && original[k] != "" {
+                m.insert(k.into(), original[k].clone());
+            }
+        }
+        if let Some(q) = original["quote"]["exact"].as_str() {
+            m.insert("quote".into(), json!(q));
+        }
+        return Value::Object(m);
+    }
     m.insert("version".into(), current["version"].clone());
     m.insert("range".into(), current["range"].clone());
     m.insert("status".into(), json!(status));
@@ -417,6 +454,15 @@ pub fn anchor_json(t: &Value) -> Value {
         m.insert("now".into(), current["exact"].clone());
     }
     Value::Object(m)
+}
+
+/// What a pin is on, in one cell: its quote, else its text, quoted; else its selector.
+fn pin_words(original: &Value) -> String {
+    let q = original["quote"]["exact"].as_str().or_else(|| original["text"].as_str()).filter(|q| !q.trim().is_empty());
+    match q {
+        Some(q) => format!("\"{}\"", one_line(q)),
+        None => original["selector"].as_str().unwrap_or("").to_string(),
+    }
 }
 
 /// True when the Thread's root or a Reply holds a Markup.
@@ -850,6 +896,29 @@ pub fn print_thread(out: &Out, t: &Value, now: jiff::Timestamp) {
         let answered = if answers.is_empty() { "unanswered".to_string() } else { answers.join(",") };
         out.line(&format!("  asks: {} · {answered}", o.join(" ")));
     }
+    // ADR 0003: where a pin is, for an agent to find it in the site's files.
+    let o = &t["anchor"]["original"];
+    if t["subject"].as_str() == Some("html_pin") {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(sel) = o["selector"].as_str() {
+            parts.push(format!("selector {sel}"));
+        }
+        if let Some(tag) = o["tag_name"].as_str() {
+            parts.push(format!("<{tag}>"));
+        }
+        if let (Some(x), Some(y)) = (o["point"]["x"].as_u64(), o["point"]["y"].as_u64()) {
+            parts.push(format!("at {}%,{}%", x / 10, y / 10));
+        }
+        if let Some(r) = o["route"].as_str().filter(|r| !r.is_empty()) {
+            parts.push(format!("route {r}"));
+        }
+        if !parts.is_empty() {
+            out.line(&format!("  pin: {}", parts.join(" ")));
+        }
+        if let Some(text) = o["text"].as_str().filter(|x| Some(*x) != o["quote"]["exact"].as_str()) {
+            out.line(&format!("  text: \"{}\"", one_line(text)));
+        }
+    }
     // A refined span (ticket 07) shows the text now under it.
     if t["anchor"]["current"]["status"].as_str() == Some("refined")
         && let Some(now_text) = t["anchor"]["current"]["exact"].as_str()
@@ -882,12 +951,17 @@ fn new(ctx: &Ctx, a: NewArgs) -> CliResult<()> {
     if asset.as_deref().is_some_and(str::is_empty) {
         return Err(CliError::usage("--asset needs the Asset's path as referenced (e.g. img/architecture.png)"));
     }
+    let page = a.page.as_deref().map(str::trim).map(|p| p.trim_start_matches("./").to_string());
+    if let Some(p) = &page {
+        annotary_store::site::check_site_path(p).map_err(|why| CliError::usage(format!("--page {p:?} {why}")))?;
+    }
     let range_text = match (&a.range, a.document, &asset) {
+        _ if page.is_some() => None,
         (Some(r), false, None) => Some(r.trim().to_string()),
         (None, true, None) | (None, false, Some(_)) => None,
         (None, false, None) => {
             return Err(CliError::usage(
-                "say what the Thread is about: an ANCHOR \"L:C-L:C\" on head, --document, or --asset REF",
+                "specify what the Thread is on: ANCHOR \"L:C-L:C\" on head, --document, --asset REF, or --page PATH on a site",
             )
             .hint("e.g. annotary thread new plan \"16:0-16:33\" -m \"…\"  ·  annotary thread new plan --document -m \"…\"  ·  annotary thread new plan --asset img/x.png -m \"…\""));
         }
@@ -939,8 +1013,16 @@ fn new(ctx: &Ctx, a: NewArgs) -> CliResult<()> {
         }
     }
     let markup = upload_markup(&api, &id, &a.markup)?;
-    let body = json!({
-        "subject": if range.is_some() { "span" } else if asset.is_some() { "asset" } else { "document" },
+    let pin = a.selector.is_some() || a.quote.is_some();
+    let subject = match (&page, pin) {
+        (Some(_), true) => "html_pin",
+        (Some(_), false) => "html_page",
+        _ if range.is_some() => "span",
+        _ if asset.is_some() => "asset",
+        _ => "document",
+    };
+    let mut body = json!({
+        "subject": subject,
         "range": range.map(|r| r.to_string()),
         "ref": asset,
         "body": message,
@@ -948,6 +1030,13 @@ fn new(ctx: &Ctx, a: NewArgs) -> CliResult<()> {
         "markup": markup,
         "options": ask,
     });
+    if let Some(p) = &page {
+        body["path"] = json!(p);
+        body["selector"] = json!(a.selector);
+        if let Some(q) = &a.quote {
+            body["quote"] = json!({ "exact": q });
+        }
+    }
     let t = api.post(&format!("/api/v1/docs/{id}/threads"), &body)?;
     if ctx.out.is_json() {
         let mut rec = Map::new();

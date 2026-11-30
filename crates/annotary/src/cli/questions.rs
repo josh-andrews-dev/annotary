@@ -78,6 +78,9 @@ fn head_questions(questions: &[Value]) -> Vec<Question> {
             lines: None,
             places: Vec::new(),
             digest: String::new(),
+            title: None,
+            page: None,
+            labels: Vec::new(),
         })
         .collect()
 }
@@ -87,21 +90,33 @@ pub fn recorded(head: &[Value], md: &str, local: &[Question]) -> Recorded {
     q::check_recorded(&head_questions(head), md, local, &fills(head))
 }
 
+/// [`recorded`] for a site (ADR 0003): the head's Answers against its `annotary.questions.json`.
+pub fn recorded_site(head: &[Value], local: &[Question]) -> Recorded {
+    q::check_recorded_site(&head_questions(head), local, &fills(head))
+}
+
 /// The refusal `push` prints: exit 5 `answers_missing`, the rows to put in as detail lines (or
 /// `missing[]` under `--json`).
 pub fn missing_error(ctx: &Ctx, file: &std::path::Path, head: u64, r: &Recorded) -> CliError {
+    missing_in(ctx, &format!("not in the Decided cells of {}", file.display()), "line", head, r).hint(
+        "put these rows in and push again (`annotary pull` writes them in; --discard-answers pushes without them)",
+    )
+}
+
+/// [`missing_error`] for a site's `annotary.questions.json` (ADR 0003).
+pub fn missing_error_site(ctx: &Ctx, file: &std::path::Path, head: u64, r: &Recorded) -> CliError {
+    missing_in(ctx, &format!("not decided in {}", file.display()), "question", head, r).hint(
+        "add these \"decided\" lines and push again (`annotary pull` writes them in, or use --discard-answers to push without them)",
+    )
+}
+
+fn missing_in(ctx: &Ctx, where_: &str, unit: &str, head: u64, r: &Recorded) -> CliError {
     let keys: Vec<&str> = r.missing.iter().map(|m| m.key.as_str()).collect();
     let mut e = CliError::new(
         Exit::Refused,
         "answers_missing",
-        format!(
-            "{} answered on v{head} {} not in the Decided cells of {}",
-            keys.join(", "),
-            if keys.len() == 1 { "is" } else { "are" },
-            file.display()
-        ),
-    )
-    .hint("put these rows in and push again (`annotary pull` writes them in; --discard-answers pushes without them)");
+        format!("{} answered on v{head} {} {where_}", keys.join(", "), if keys.len() == 1 { "is" } else { "are" }),
+    );
     if ctx.out.is_json() {
         let mut extra = Map::new();
         extra.insert(
@@ -112,7 +127,7 @@ pub fn missing_error(ctx: &Ctx, file: &std::path::Path, head: u64, r: &Recorded)
         return e;
     }
     for m in &r.missing {
-        e = e.detail(format!("line {}: {}", m.row, m.text));
+        e = e.detail(format!("{unit} {}: {}", m.row, m.text));
     }
     e
 }
@@ -165,10 +180,13 @@ pub struct AnswerArgs {
     pub option: String,
     #[arg(long, value_name = "NAME")]
     pub vault: Option<String>,
+    /// Note to include with your answer, such as why you chose Other (up to 2,000 characters)
+    #[arg(long, value_name = "TEXT")]
+    pub note: Option<String>,
 }
 
 pub const FIELDS: FieldSpec = FieldSpec {
-    all: &["key", "option", "changed", "version", "doc", "name"],
+    all: &["key", "option", "changed", "version", "doc", "name", "note"],
     default: &["key", "option", "changed", "version"],
 };
 
@@ -184,7 +202,7 @@ pub fn run(ctx: &Ctx, a: AnswerArgs) -> CliResult<()> {
     let option = if a.option.trim().eq_ignore_ascii_case("none") { Value::Null } else { json!(a.option.trim()) };
     let r = api.put_json(
         &format!("/api/v1/docs/{id}/questions/{}/answer", crate::client::qs(a.key.trim())),
-        &json!({ "option": option, "version": head }),
+        &json!({ "option": option, "version": head, "note": a.note }),
     )?;
     let key = r["key"].as_str().unwrap_or("").to_string();
     let shown = r["option"].as_str().unwrap_or("none").to_string();
@@ -205,6 +223,7 @@ pub fn run(ctx: &Ctx, a: AnswerArgs) -> CliResult<()> {
         rec.insert("version".into(), r["version"].clone());
         rec.insert("doc".into(), json!(id));
         rec.insert("name".into(), r["name"].clone());
+        rec.insert("note".into(), json!(a.note.as_deref().map(str::trim).filter(|n| !n.is_empty())));
         return ctx.out.json_records(&FIELDS, vec![rec], true);
     }
     let sep = if ctx.out.tty { "  " } else { "\t" };

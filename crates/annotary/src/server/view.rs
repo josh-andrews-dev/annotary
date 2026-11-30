@@ -233,6 +233,22 @@ impl Viewer<'_> {
     }
 }
 
+/// The frame a site Version is shown in: a fresh content session's review URL, sandboxed
+/// `allow-scripts allow-forms` (never `allow-same-origin`: the page keeps an opaque origin even
+/// where the content shares this host).
+pub fn site_frame(st: &AppState, auth: &Auth, doc: &annotary_store::DocumentView, n: u32) -> Result<String, ApiError> {
+    let s = super::sandbox::open_session(st, auth, doc, Some(n))?;
+    let src = s["review_entry_url"].as_str().unwrap_or("");
+    Ok(format!(
+        "<div class=\"cd-site\" data-l=\"1\"><iframe class=\"cd-site-frame\" sandbox=\"{SITE_SANDBOX}\" src=\"{}\" title=\"{}\" referrerpolicy=\"no-referrer\" style=\"display:block;width:100%;height:80vh;border:0\"></iframe></div>",
+        esc(src),
+        esc(&doc.head.name)
+    ))
+}
+
+/// The `sandbox` attribute of a site frame.
+pub const SITE_SANDBOX: &str = "allow-scripts allow-forms";
+
 fn render_page(
     st: &AppState,
     auth: &Auth,
@@ -250,8 +266,14 @@ fn render_page(
         .iter()
         .find(|x| x.number == number)
         .ok_or_else(|| ApiError::not_found(format!("Document {} has no v{number}", doc.id)))?;
-    let (html, _, _) = ensure_html(st, &auth.0.member_id, v)?;
-    let html = String::from_utf8_lossy(&html).into_owned();
+    // ADR 0003: a site shows its pages in a sandboxed frame on the content origin (M2's plain
+    // view; the review workbench builds on it).
+    let html = if doc.kind == annotary_store::DocKind::Site {
+        site_frame(st, auth, &doc, number)?
+    } else {
+        let (html, _, _) = ensure_html(st, &auth.0.member_id, v)?;
+        String::from_utf8_lossy(&html).into_owned()
+    };
     let filter = ThreadFilter { status: ThreadStatusFilter::All, ..Default::default() };
     let threads = if number == head {
         st.store.threads(&doc.id, &filter)?
@@ -744,6 +766,7 @@ fn thread_card(it: &Item, viewer: &Viewer, version: u32) -> String {
     match t.subject {
         ThreadSubject::Document => classes.push_str(" cd-doclevel"),
         ThreadSubject::Asset => classes.push_str(" cd-asset"),
+        ThreadSubject::HtmlPin | ThreadSubject::HtmlPage => classes.push_str(" cd-html"),
         ThreadSubject::Span => {}
     }
     let root_snip = comment_snippet(&t.root);

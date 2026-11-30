@@ -245,6 +245,34 @@ pub struct DocumentView {
     /// `None` = the Vault defaults apply (`inherited`). See `crate::actions`.
     pub actions_available: Option<serde_json::Value>,
     // ---- end ticket 05 ----
+    /// `markdown` or `site` (ADR 0003); fixed when the Document is created.
+    pub kind: DocKind,
+}
+
+/// What a Document is: one Markdown file with its Assets, or a static HTML site (ADR 0003).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocKind {
+    #[default]
+    Markdown,
+    Site,
+}
+
+impl DocKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DocKind::Markdown => "markdown",
+            DocKind::Site => "site",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<DocKind> {
+        match s {
+            "markdown" => Some(DocKind::Markdown),
+            "site" => Some(DocKind::Site),
+            _ => None,
+        }
+    }
 }
 
 impl DocumentView {
@@ -282,6 +310,25 @@ pub struct VersionView {
     /// Questions: the stored JSON (`annotary_renderer::questions::to_json`); `None` for a Version
     /// pushed before Questions existed (`Store::version_questions` computes those).
     pub questions: Option<serde_json::Value>,
+    /// A site Version's entry file (`index.html`), a path in its manifest; `None` for Markdown.
+    pub entry_path: Option<String>,
+}
+
+impl VersionView {
+    /// How many HTML pages a site Version holds (0 for Markdown).
+    pub fn page_count(&self) -> usize {
+        if self.entry_path.is_none() {
+            return 0;
+        }
+        self.manifest
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|e| e.get("type").and_then(|t| t.as_str()).is_some_and(|t| t.starts_with("text/html")))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
 }
 
 /// What a commit (create Document or push Version) carries.
@@ -333,6 +380,10 @@ pub struct PushInput {
     /// on the head (recorded as `discarded_answers` on `version.pushed`).
     pub discard_answers: bool,
     // ---- end Questions ----
+    /// ADR 0003: `site` for a static HTML site (then `md_hash` is the entry file's blob and
+    /// `entry_path` its path in the manifest); a push must keep the Document's kind.
+    pub kind: DocKind,
+    pub entry_path: Option<String>,
 }
 
 impl PushInput {
@@ -353,6 +404,8 @@ impl PushInput {
             actions_available: None,
             questions: None,
             discard_answers: false,
+            kind: DocKind::Markdown,
+            entry_path: None,
         }
     }
 }

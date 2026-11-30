@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | `GET /api/v1/docs/{id}/threads?status=open\|resolved\|all&mentions_me=1&since=T&sort=recent&hidden=1&anchor=anchored,refined,orphaned&version=N` | read | `{threads:[…]}` — default open, document order; `anchor=` filters by placement status; `version=N` = the read-only time-slice (Threads as they stood on N; 404 for an unknown N) (ticket 07) |
 //! | `POST /api/v1/docs/{id}/threads {subject: span\|document\|asset, range?, ref?, body, version?, markup?, question?, options?}` | comment | new Thread on head (201); `question: KEY` = the Thread of a Document Question (anchored at its place when `range` is left out; 409 `conflict` when it has one), `options: [labels]` = it asks a Question (2 to 6); `version` ≠ head ⇒ 409 `not_head`; range not on head ⇒ 409 `range_not_on_head`; asset `ref` not in the head manifest ⇒ 409 `asset_not_on_head`, missing ⇒ 409 `asset_missing` (ticket 07) |
+//! | `POST …/threads {subject: html_pin\|html_page, path, route?, selector?, tag_name?, text?, point?: {x, y}, quote?: {exact, prefix?, suffix?}, body}` | comment | ADR 0003: a Thread on a site page (`path` on the head manifest, else 409 `page_not_on_head`); a pin needs a selector, text or quote; caps in `annotary_store::site` (400 `invalid`) |
 //! | `GET /api/v1/docs/{id}/threads/{tid}` | read | one Thread with its Replies (`tid` = `t7`) |
 //! | `POST /api/v1/docs/{id}/threads/{tid}/replies {body, resolve?, markup?}` | comment | Reply (201) `{thread, comment}`; `resolve` also resolves |
 //! | `POST /api/v1/docs/{id}/threads/{tid}/resolve` · `…/reopen` | comment | bare events; idempotent (`changed`) |
@@ -275,6 +276,28 @@ pub struct NewThreadBody {
     /// Questions: 2 to 6 short labels: this Thread asks a Question (its key is the Thread id).
     #[serde(default)]
     pub options: Option<Vec<String>>,
+    // ---- ADR 0003: `html_pin` / `html_page` on a site ----
+    /// The site file (`about.html`), on the head's manifest.
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub route: Option<String>,
+    #[serde(default)]
+    pub selector: Option<String>,
+    #[serde(default)]
+    pub tag_name: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub point: Option<annotary_sidecar::Point>,
+    #[serde(default)]
+    pub quote: Option<annotary_sidecar::TextQuote>,
+}
+
+/// What an HTML Anchor reads as in one line: its quote, else its text, else its selector.
+pub fn html_quote(a: Option<&annotary_sidecar::Anchor>) -> Option<String> {
+    let o = &a?.original;
+    o.quote.as_ref().map(|q| q.exact.clone()).or_else(|| o.text.clone()).or_else(|| o.selector.clone())
 }
 
 pub async fn create(
@@ -290,8 +313,23 @@ pub async fn create(
         "span" => ThreadSubject::Span,
         "document" => ThreadSubject::Document,
         "asset" => ThreadSubject::Asset,
-        other => return Err(ApiError::invalid(format!("subject {other:?}: use span|document|asset"))),
+        "html_pin" => ThreadSubject::HtmlPin,
+        "html_page" => ThreadSubject::HtmlPage,
+        other => {
+            return Err(ApiError::invalid(format!("subject {other:?}: use span|document|asset|html_pin|html_page")));
+        }
     };
+    let html =
+        matches!(subject, ThreadSubject::HtmlPin | ThreadSubject::HtmlPage).then(|| annotary_sidecar::Placement {
+            path: body.path.clone(),
+            route: body.route.clone(),
+            selector: body.selector.clone(),
+            tag_name: body.tag_name.clone(),
+            text: body.text.clone(),
+            point: body.point,
+            quote: body.quote.clone(),
+            ..Default::default()
+        });
     if subject == ThreadSubject::Span
         && body.question.is_none()
         && body.range.as_deref().map(str::trim).unwrap_or("").is_empty()
@@ -326,6 +364,7 @@ pub async fn create(
         markup: body.markup,
         question: body.question,
         options: body.options,
+        html,
     };
     let t = st.store.new_thread(&auth.0.member_id, &doc.id, input).map_err(|e| map_err(&doc, e))?;
     tracing::info!("thread {} on {} ({}) by @{}", t.id, doc.head.name, doc.id, auth.0.handle);

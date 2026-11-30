@@ -10,6 +10,7 @@
 //! | `POST /api/v1/docs/{id}/purge` | owner | permanent, with blob GC (ticket 13: + a GC sweep of the whole blob store, `gc_removed`) |
 //! | `GET /api/v1/docs/{id}/versions[/{n}]` | read | Version list / one Version |
 //! | `POST /api/v1/docs/{id}/versions {name, md_hash, manifest?, message?, base_version?, contains_head?, discard_head_changes?, placements?, placements_from?, renderer?, html_hash?, actions_available?, questions?, discard_answers?}` | write | push (201 new / 200 `already`); Questions: `questions` is checked by `check_questions` (400 `invalid_questions`), and a file whose decisions table leaves out the head's Answers is 409 `answers_missing` with `missing[]` unless `discard_answers`; ticket 17: with `base_version` behind the head, 409 `head_moved` unless `contains_head` == head (rechecked under `--verify-edge`) or `discard_head_changes` (response `discarded[]`, `head_moved` = what was accepted over); ticket 07: `placements[]` (computed from `placements_from` = the head the pusher saw) are applied to every Thread — spot-verified (400 `invalid_placements` on a mismatch), Threads left out placed by the server; the response carries `reanchored {total, anchored, refined, orphaned, changed, verified, computed}` |
+//! | ADR 0003 | | create and push take `kind: site` + `entry_path` (default `index.html`): `md_hash` is the entry file's blob and `manifest` lists every file (`annotary_store::site::validate`: at most `SITE_MAX_FILES`, paths inside the site, none missing); a push of the other kind is 409 `kind_mismatch`; Document JSON carries `kind` (and for a site `entry_path`, `page_count`), Version JSON `entry_path` and `page_count`; `POST …/content-session` is in `sandbox.rs` |
 //! | `GET /api/v1/docs/{id}/status` | read | `{name,id,version,action,open_threads,mentions_me,seq}` |
 //! | `GET /api/v1/docs/{id}/sidecar?version=N` | read | the canonical Sidecar text |
 //!
@@ -52,6 +53,9 @@ pub fn version_json(v: &VersionView) -> Value {
         "html_hash": v.html_hash,
         // Questions: the stored JSON (null for a Version from before them, until first read)
         "questions": v.questions,
+        // ADR 0003: a site Version's entry file and page count (null / 0 for Markdown)
+        "entry_path": v.entry_path,
+        "page_count": v.page_count(),
     })
 }
 
@@ -59,15 +63,40 @@ pub fn version_json(v: &VersionView) -> Value {
 /// server computes them itself when none were sent, as for a missing render). They must be of
 /// the shape the CLI sends; with `--verify-edge` on they must also equal what this server
 /// computes. Answers what to store.
-fn check_questions(st: &AppState, md_hash: &str, sent: Option<Value>) -> Result<Option<Value>, ApiError> {
+fn check_questions(st: &AppState, input: &PushInput, sent: Option<Value>) -> Result<Option<Value>, ApiError> {
     let Some(sent) = sent else { return Ok(None) };
     let parsed = annotary_renderer::questions::from_json(&sent).ok_or_else(|| {
         ApiError::from(annotary_store::StoreError::InvalidQuestions("not the shape the CLI sends".into()))
     })?;
+    let own = match input.kind {
+        // ADR 0003: a site's Questions are in its annotary.questions.json, read from the manifest.
+        annotary_store::DocKind::Site => {
+            let file = input
+                .manifest
+                .as_array()
+                .and_then(|a| a.iter().find(|e| e["ref"].as_str() == Some(annotary_renderer::questions::SITE_FILE)));
+            match file.and_then(|e| e["hash"].as_str()) {
+                Some(h) => st
+                    .store
+                    .read_blob(h)?
+                    .map(|b| annotary_renderer::questions::find_site(&String::from_utf8_lossy(&b)).questions),
+                None => Some(Vec::new()),
+            }
+        }
+        annotary_store::DocKind::Markdown => st
+            .store
+            .read_blob(&input.md_hash)?
+            .map(|md| annotary_renderer::questions::find(&String::from_utf8_lossy(&md)).questions),
+    };
     if st.store.verify_edge()
-        && let Some(md) = st.store.read_blob(md_hash)?
+        && let Some(own) = own
     {
-        let own = annotary_renderer::questions::find(&String::from_utf8_lossy(&md)).questions;
+        // A CLI from before titles and labels sends none: its Questions are checked without
+        // them and the server's own are stored.
+        let core = own.len() == parsed.len() && own.iter().zip(&parsed).all(|(a, b)| a.same_core(b));
+        if core && own != parsed && parsed.iter().all(|q| q.title.is_none() && q.labels.is_empty()) {
+            return Ok(Some(annotary_renderer::questions::to_json(&own)));
+        }
         if own != parsed {
             return Err(annotary_store::StoreError::InvalidQuestions(format!(
                 "they do not match the decisions table (the server finds {} Question{})",
@@ -81,9 +110,21 @@ fn check_questions(st: &AppState, md_hash: &str, sent: Option<Value>) -> Result<
 }
 
 /// A Document as the API shows it (head fields flattened; the Thread/Action fields are filled by
-/// `doc_json_for` — bare `doc_json` leaves them at 0 / null).
+/// `doc_json_for` — bare `doc_json` leaves them at 0 / null). ADR 0003: `kind` always; a site
+/// also carries its head's `entry_path` and `page_count` (left out for Markdown, so the list
+/// stays small).
 pub fn doc_json(d: &DocumentView) -> Value {
+    let mut v = doc_json_base(d);
+    if d.kind == annotary_store::DocKind::Site {
+        v["entry_path"] = json!(d.head.entry_path);
+        v["page_count"] = json!(d.head.page_count());
+    }
+    v
+}
+
+fn doc_json_base(d: &DocumentView) -> Value {
     json!({
+        "kind": d.kind.as_str(),
         "id": d.id,
         "name": d.head.name,
         "vault": d.vault_name,
@@ -324,6 +365,22 @@ pub struct CreateBody {
     /// Questions: what the pusher found in the decisions table (`check_questions`).
     #[serde(default)]
     pub questions: Option<Value>,
+    /// ADR 0003: `site` for a static HTML site (`md_hash` is then the entry file's blob).
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub entry_path: Option<String>,
+}
+
+/// ADR 0003: a commit's `kind` and `entry_path` onto the input.
+fn set_kind(input: &mut PushInput, kind: Option<&str>, entry_path: Option<String>) -> Result<(), ApiError> {
+    input.kind = match kind.map(str::trim) {
+        None | Some("") | Some("markdown") => annotary_store::DocKind::Markdown,
+        Some("site") => annotary_store::DocKind::Site,
+        Some(other) => return Err(ApiError::invalid(format!("unknown kind {other:?}: use markdown|site"))),
+    };
+    input.entry_path = entry_path.map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
+    Ok(())
 }
 
 fn push_input(
@@ -367,7 +424,8 @@ pub async fn create(
     input.renderer = body.renderer;
     input.html_hash = body.html_hash;
     input.actions_available = body.actions_available; // ticket 05
-    input.questions = check_questions(&st, &input.md_hash, body.questions)?;
+    set_kind(&mut input, body.kind.as_deref(), body.entry_path)?;
+    input.questions = check_questions(&st, &input, body.questions)?;
     let doc = st.store.create_document(&auth.0.member_id, &vault.id, input)?;
     tracing::info!("document {} ({}) created in {} by @{}", doc.id, doc.head.name, vault.name, auth.0.handle);
     let mut v = doc_json(&doc);
@@ -409,6 +467,11 @@ pub struct PushBody {
     /// Questions: `push --discard-answers` (commit although the Decided cells leave out Answers).
     #[serde(default)]
     pub discard_answers: bool,
+    /// ADR 0003: as on create; it must be the Document's kind (409 `kind_mismatch`).
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub entry_path: Option<String>,
 }
 
 pub async fn push(
@@ -429,12 +492,15 @@ pub async fn push(
     input.renderer = body.renderer;
     input.html_hash = body.html_hash;
     input.actions_available = body.actions_available; // ticket 05
-    input.questions = check_questions(&st, &input.md_hash, body.questions)?;
+    set_kind(&mut input, body.kind.as_deref(), body.entry_path)?;
+    input.questions = check_questions(&st, &input, body.questions)?;
     input.discard_answers = body.discard_answers;
     let body_discards_answers = body.discard_answers;
     // ---- ticket 07: the referencing lines of the new Markdown, for Asset Threads (the blob is
     // already in the store — the commit is refused otherwise).
-    if let Some(md) = st.store.read_blob(&input.md_hash)? {
+    if input.kind == annotary_store::DocKind::Markdown
+        && let Some(md) = st.store.read_blob(&input.md_hash)?
+    {
         input.asset_lines = crate::assets::scan::reference_lines(&String::from_utf8_lossy(&md));
     }
     // ---- end ticket 07 ----

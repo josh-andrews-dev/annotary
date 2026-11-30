@@ -616,3 +616,16 @@ Smaller choices made while building it:
   `none` from `list --action`, `?` from the `--json` rule (the help lists fields), and two examples
   from the review section's list of Documents, and by shortening the loopback-link sentence. The
   top-level `--help` names `answer` within its band (826 of 826) by shortening five lines.
+
+## 2026-11-29: HTML sites are Documents of their own kind, served from a sandbox origin
+
+Chose a Document `kind` (`site`), pushed as a folder file by file, served from a separate opaque
+origin with short-lived capability URLs, offline at runtime, with page Threads and pins anchored by
+selector and W3C text quote and placed by the server on each Version (ADR 0003). Rejected a zip
+upload (no per-file dedup), a same-origin sandbox as the only mode (the session cookie reaches the
+host that runs the site's scripts), wildcard subdomains through a public tunnel (private previews on
+a public hostname) and a runtime CDN allowlist (a way out for data). Chose `annotary.questions.json`
+for a site's Questions and one Question model (title, Option label and description, Answer note)
+for both kinds; rejected Questions inside `index.html` because they tangle review into site code.
+Chose `label` to stay a Thread Question's label in the Question JSON and added `text` / `desc` for
+every Option, so the page's current controls read the same until the Decision cards replace them.

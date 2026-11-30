@@ -32,6 +32,8 @@ pub struct TestServer {
     pub server_json: PathBuf,
     pub owner_id: String,
     pub owner_token: String,
+    /// ADR 0003: the sandbox listener's URL ([`TestServer::start_with_sandbox`]), else `None`.
+    pub sandbox_url: Option<String>,
     _tmp: tempfile::TempDir,
     rt: Option<tokio::runtime::Runtime>,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
@@ -68,7 +70,23 @@ impl TestServer {
         Self::try_start_with(ip, allow_remote, None)
     }
 
+    /// ADR 0003: start like [`TestServer::start`] with a sandbox listener of its own on
+    /// `127.0.0.1:0` (`serve --sandbox-port`); its URL is [`TestServer::sandbox_url`] and the
+    /// main server does not mount `/s/`.
+    pub fn start_with_sandbox() -> TestServer {
+        Self::try_start_full("127.0.0.1".parse().unwrap(), false, None, true).expect("test server starts")
+    }
+
     fn try_start_with(ip: IpAddr, allow_remote: bool, password: Option<&str>) -> Result<TestServer, server::BindError> {
+        Self::try_start_full(ip, allow_remote, password, false)
+    }
+
+    fn try_start_full(
+        ip: IpAddr,
+        allow_remote: bool,
+        password: Option<&str>,
+        sandbox: bool,
+    ) -> Result<TestServer, server::BindError> {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dd = DataDir::new(tmp.path().join(".annotary"));
         dd.ensure().expect("data dir");
@@ -82,9 +100,16 @@ impl TestServer {
             .expect("setup");
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
         let (listener, addr) = rt.block_on(server::bind(ip, 0, allow_remote))?;
+        let (sandbox_listener, sandbox_url) = if sandbox {
+            let (l, a) = rt.block_on(server::bind("127.0.0.1".parse().unwrap(), 0, false))?;
+            (Some(l), Some(server::url_for(a)))
+        } else {
+            (None, None)
+        };
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         let sj = dd.server_json();
-        let task = rt.spawn(server::run(store.clone(), listener, sj.clone(), dd.root.clone(), async move {
+        let sb = server::Sandbox { url: sandbox_url.clone(), listener: sandbox_listener };
+        let task = rt.spawn(server::run_with(store.clone(), listener, sb, sj.clone(), dd.root.clone(), async move {
             let _ = rx.await;
         }));
         // Wait until the server answers.
@@ -102,6 +127,7 @@ impl TestServer {
             server_json: sj,
             owner_id: out.owner.id,
             owner_token: out.owner_token.plain,
+            sandbox_url,
             _tmp: tmp,
             rt: Some(rt),
             shutdown: Some(tx),

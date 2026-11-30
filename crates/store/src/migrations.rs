@@ -283,6 +283,51 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX answers_doc ON answers(doc_id, key, member_id, seq);
     "#,
     // ---- end Questions ----
+    // ---- HTML sites (ADR 0003) ----
+    // v9 — a Document is Markdown or a static HTML site (`documents.kind`); a site Version names
+    // its entry file (`versions.entry_path`; its `md_hash` is that file's blob). Threads gain the
+    // `html_pin` / `html_page` Subjects: SQLite cannot alter a CHECK, so `threads` is rebuilt with
+    // every row (copied out, dropped, re-created, copied back: the rows the drop orphaned are
+    // re-parented before commit, which `defer_foreign_keys` waits for). `answers.note` holds the
+    // words of an Answer (Other…). `content_sessions` are the short-lived capabilities behind
+    // `/s/{token}/…` (the token's sha256 at rest).
+    r#"
+    PRAGMA defer_foreign_keys = ON;
+    ALTER TABLE documents ADD COLUMN kind TEXT NOT NULL DEFAULT 'markdown' CHECK (kind IN ('markdown', 'site'));
+    ALTER TABLE versions ADD COLUMN entry_path TEXT;
+    ALTER TABLE answers ADD COLUMN note TEXT;
+    CREATE TABLE threads_v8_rows AS SELECT * FROM threads;
+    DROP TABLE threads;
+    CREATE TABLE threads (
+        doc_id           TEXT NOT NULL REFERENCES documents(id),
+        num              INTEGER NOT NULL,
+        subject          TEXT NOT NULL CHECK (subject IN ('span', 'document', 'asset', 'html_pin', 'html_page')),
+        anchor           TEXT,
+        created_by       TEXT NOT NULL REFERENCES members(id),
+        created_at       TEXT NOT NULL,
+        created_version  INTEGER NOT NULL,
+        resolved_by      TEXT REFERENCES members(id),
+        resolved_at      TEXT,
+        resolved_version INTEGER,
+        question         TEXT,
+        options          TEXT,
+        PRIMARY KEY (doc_id, num)
+    );
+    INSERT INTO threads(doc_id, num, subject, anchor, created_by, created_at, created_version,
+                        resolved_by, resolved_at, resolved_version, question, options)
+        SELECT doc_id, num, subject, anchor, created_by, created_at, created_version,
+               resolved_by, resolved_at, resolved_version, question, options FROM threads_v8_rows;
+    DROP TABLE threads_v8_rows;
+    CREATE TABLE content_sessions (
+        token_hash TEXT PRIMARY KEY,
+        doc_id     TEXT NOT NULL REFERENCES documents(id),
+        version    INTEGER NOT NULL,
+        member_id  TEXT NOT NULL REFERENCES members(id),
+        expires_at TEXT NOT NULL
+    );
+    CREATE INDEX content_sessions_expires ON content_sessions(expires_at);
+    "#,
+    // ---- end HTML sites ----
 ];
 
 /// The schema version this binary writes.
