@@ -61,6 +61,9 @@
 }
 
 /* ---------- Compare Versions of a site: the files that changed, then the pages side by side ---------- */
+/* the pages need the room the article's reading width would take from them */
+.cd-dxdoc:has(.cd-dxsite){max-width:none;margin:0;padding-left:0;padding-right:0}
+.cd-dx-files{max-width:72ch;margin:0 auto;padding:0 16px}
 .cd-dxsite{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:0 16px 24px}
 .cd-dxpagebar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px;font-size:13px}
 .cd-dxpagebar select{font:inherit;font-size:13px;padding:3px 8px;border:1px solid var(--cd-line);border-radius:8px;background:var(--cd-card);color:var(--cd-fg)}
