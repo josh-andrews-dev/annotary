@@ -87,7 +87,13 @@
       if (!isFinite(t) || t < 2 * MIN || t > 16 * MIN) t = 13 * MIN; // a clock that disagrees with the server's
       renewAt = Date.now() + t - 90000;
       clearTimeout(renewTimer);
-      renewTimer = setTimeout(function () { renew().then(function (ok) { if (ok) frame.src = hrefOf(page, route); }); }, renewAt - Date.now());
+      renewTimer = setTimeout(renewAndReload, renewAt - Date.now());
+    }
+    // A failed renewal tries again each minute; a successful one reschedules itself (`schedule`).
+    function renewAndReload() {
+      renew().then(function (ok) {
+        if (ok) { ready = false; frame.src = hrefOf(page, route); } else renewTimer = setTimeout(renewAndReload, MIN);
+      });
     }
     function renew() {
       if (renewing) return renewing;
@@ -106,17 +112,22 @@
       if (S.pages.indexOf(path) < 0) { cd.toast(path + ' isn\'t a page in this Version.'); return; }
       ready = false;
       setPage(path, r || '');
-      if (Date.now() > renewAt - 2 * MIN) renew().then(function () { frame.src = hrefOf(path, r); });
-      else frame.src = hrefOf(path, r);
+      if (Date.now() > renewAt - 2 * MIN) renew().then(function () { frame.src = hrefOf(page, route); });
+      else frame.src = hrefOf(page, route);
     }
     function normal(path) {
       var p = typeof path === 'string' ? path : '';
       if (p === '' || p.slice(-1) === '/') p += 'index.html';
       return p;
     }
+    /* What the frame reports is the site's to say, so it is trusted only as far as the Version's
+       own pages: any other path keeps the last page (the frame's URLs are built from `page`), and a
+       route is only a `#fragment`. */
     function setPage(path, r) {
-      page = normal(path);
-      route = typeof r === 'string' ? r : '';
+      var p = normal(path);
+      if (S.pages.indexOf(p) >= 0) page = p;
+      else if (path === '' && S.pages.indexOf(S.entry) >= 0) page = S.entry;
+      route = typeof r === 'string' && r.charAt(0) === '#' ? r.slice(0, 512) : '';
       var name = $('#cd-pgname'), pos = $('#cd-pgpos'), rt = $('#cd-route');
       if (name) name.textContent = page;
       if (pos) {
@@ -238,7 +249,7 @@
 
     /* ---------- the bridge ---------- */
     window.addEventListener('message', function (e) {
-      if (e.source !== frame.contentWindow) return;
+      if (!frame.contentWindow || e.source !== frame.contentWindow) return;
       var d = e.data;
       if (!d || typeof d !== 'object' || d.v !== V || typeof d.type !== 'string') return;
       switch (d.type) {
@@ -254,7 +265,8 @@
           showPins();
           break;
         case 'cd-site-mode':
-          setMode(d.mode, true);
+          // The frame may only leave Comment mode (Escape there); entering it is the parent's.
+          if (d.mode === 'interact') setMode('interact', true);
           break;
         case 'cd-site-pin': case 'cd-site-selection':
           if (mode === 'comment') compose(d.pin);
@@ -329,7 +341,7 @@
       (dec ? tDec : tThreads).focus();
     });
     // questions.js opens the Decisions panel through this on a site.
-    window.cdSite = { tab: tab };
+    window.cdSite = { tab: tab, go: function (path) { if (path !== page) go(path, ''); } };
 
     // A Decision card's page chip opens that page here.
     app.addEventListener('click', function (e) {

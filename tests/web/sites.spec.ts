@@ -295,3 +295,50 @@ test('a site\'s Decisions tab: the same cards, a page chip that opens the page, 
   const t1 = JSON.parse(cli(harness().owner, ['thread', 'show', site.id, 't1', '--json']))[0];
   expect([t1.subject, t1.question, t1.anchor.original.path]).toEqual(['html_page', 'D2', 'pricing.html']);
 });
+
+// spec: S53-02
+test('the frame cannot steer the page: an unknown path or route is ignored, and it cannot turn Comment mode on', async ({ page }) => {
+  const site = seedSite('steer-site');
+  const f = await openSite(page, `${harness().url}/d/${site.id}`);
+  const post = (m: object) => f.evaluate((m) => window.parent.postMessage(Object.assign({ v: 1 }, m), '*'), m);
+  // A path outside the Version's pages keeps the last page, and a route is only a #fragment.
+  await post({ type: 'cd-site-page-change', path: '../../settings', route: '?review=0', title: '' });
+  await post({ type: 'cd-site-page-change', path: 'not-a-page.html', route: 'javascript:x', title: '' });
+  await page.waitForTimeout(200);
+  await expect(page.locator('#cd-pgname')).toHaveText('index.html');
+  await expect(page.locator('#cd-route')).toBeHidden();
+  await page.locator('#cd-addpage').click();
+  await page.locator('#cd-doc .cd-composer textarea').fill('Still the index.');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.cd-thread[data-t="t1"]:not(.cd-pending)')).toHaveAttribute('data-page', 'index.html');
+  // Entering Comment mode is the page's, so a pin from Interact mode opens nothing.
+  await post({ type: 'cd-site-mode', mode: 'comment' });
+  await post({ type: 'cd-site-pin', pin: { path: 'index.html', selector: '#hero', tag_name: 'h1', text: 'x', point: { x: 1, y: 1 }, quote: { exact: 'x' } } });
+  await page.waitForTimeout(200);
+  await expect(page.locator('[data-mode="comment"]')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#cd-doc .cd-composer')).toHaveCount(0);
+  // Escape in the frame still leaves Comment mode.
+  await page.locator('[data-mode="comment"]').click();
+  await f.locator('body').press('Escape');
+  await expect(page.locator('[data-mode="interact"]')).toHaveAttribute('aria-pressed', 'true');
+});
+
+// spec: S54-04
+test('Discuss in Thread on a Question of another page opens that page, and its Thread stays in view', async ({ page }) => {
+  const site = seedSite('disc-site');
+  await openSite(page, `${harness().url}/d/${site.id}`);
+  await page.locator('#cd-qopen').click();
+  await page.locator('.cd-dcard[data-q="D3"] .cd-ddiscuss').click();
+  await siteFrame(page, 'pricing.html');
+  await page.locator('#cd-doc .cd-composer textarea').fill('Why three seats?');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.cd-thread[data-t="t1"]:not(.cd-pending)')).toBeVisible();
+  // Back on the index, a second Discuss goes to pricing.html again and opens the reply there.
+  await page.locator('#cd-pgbtn').click();
+  await page.locator('.cd-pgitem[data-page="index.html"]').click();
+  await siteFrame(page, 'index.html');
+  await page.locator('#cd-qopen').click();
+  await page.locator('.cd-dcard[data-q="D3"] .cd-ddiscuss').click();
+  await siteFrame(page, 'pricing.html');
+  await expect(page.locator('.cd-thread[data-t="t1"] .cd-editor-reply')).toBeVisible();
+});

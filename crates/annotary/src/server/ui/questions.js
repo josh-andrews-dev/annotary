@@ -34,7 +34,7 @@ function init(cd, E) {
   D.questions.forEach(function (q) { Q[q.key] = q; });
   var busy = {};
   /* A newer Version was pushed: this page's text is not the head's, so it may not answer. */
-  var locked = false;
+  var locked = !(D.version === D.head && D.can_comment && !D.deleted);
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
   function lock() {
     locked = true;
@@ -211,7 +211,10 @@ function init(cd, E) {
     var q = Q[key];
     if (locked || D.version !== D.head) { cd.toast('A newer Version was pushed — go to head to answer it.'); return; }
     var card = q.thread && docEl && docEl.querySelector('.cd-thread[data-t="' + q.thread + '"]');
-    if (window.cdSite) window.cdSite.tab('threads'); else showPanel(false);
+    // A site: the Thread is on the Question's page, so the frame (and the rail's filter) goes there.
+    var p = String((card && card.getAttribute('data-page')) || q.page || '').split('#')[0];
+    if (D.site && D.site.pages.indexOf(p) < 0) p = D.site.entry;
+    if (window.cdSite) { window.cdSite.tab('threads'); window.cdSite.go(p); } else showPanel(false);
     if (card) {
       cd.select(q.thread, true);
       var reply = card.querySelector('[data-act="reply"]');
@@ -221,8 +224,6 @@ function init(cd, E) {
     var done = function (tid) { Q[key].thread = tid; };
     if (D.site) {
       // A site's Question Thread is a page Thread on its page (the entry when it names none).
-      var p = String(q.page || '').split('#')[0];
-      if (D.site.pages.indexOf(p) < 0) p = D.site.entry;
       cd.openComposer({ kind: 'site', label: '<span class="cd-kind">' + key.replace(/[&<>"]/g, '') + '</span>', json: { subject: 'html_page', path: p, question: key }, done: done });
       var c = docEl && docEl.querySelector('.cd-composer');
       if (c) c.setAttribute('data-page', p);
@@ -289,16 +290,21 @@ function init(cd, E) {
       else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); var s = t.closest('.cd-dcard').querySelector('.cd-dsave'); if (s) s.click(); }
       return;
     }
-    if (e.metaKey || e.ctrlKey || e.altKey || app.getAttribute('data-cd-keys') === 'off') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (t && t.matches && t.matches('input,textarea,select,[contenteditable]')) return;
+    if (e.key === 'Escape' && panel && !panel.hidden && !window.cdSite && panel.contains(t)) {
+      e.preventDefault();
+      e.stopPropagation();
+      showPanel(false);
+      if (opener) opener.focus();
+      return;
+    }
+    if (app.getAttribute('data-cd-keys') === 'off') return;
     // K: Accept recommended, while the focus is in the Decisions panel.
     if ((e.key === 'k' || e.key === 'K') && panel && !panel.hidden && panel.contains(t)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       accept();
-    } else if (e.key === 'Escape' && panel && !panel.hidden && !window.cdSite && panel.contains(t)) {
-      showPanel(false);
-      if (opener) opener.focus();
     }
   }, true);
   if (locked) lock();

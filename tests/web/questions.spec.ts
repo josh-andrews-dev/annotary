@@ -375,3 +375,21 @@ test('a selection wholly inside a Question\'s controls offers no comment', async
     await expect(page.locator('#cd-pill')).toBeHidden();
   }
 });
+
+// spec: S50-12
+test('a read-only page answers nothing, even with k in the panel', async ({ page }) => {
+  const doc = seedDoc('q-ro-k', MD);
+  pushVersion(doc, MD.replace('- B. A new VM.', '- B. A new VM, bigger.'), 'v2');
+  await openDoc(page, doc.id, { v: 1 });
+  let sent = 0;
+  page.on('request', (r) => { if (r.url().includes('/answer')) sent++; });
+  await pill(page, 'D1').click();
+  await page.locator('#cd-dpanel').focus();
+  await page.keyboard.press('k');
+  await page.waitForTimeout(300);
+  expect(sent).toBe(0);
+  await expect(opt(page, 'D1', 'A')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#cd-dpanel')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#cd-dpanel')).toBeHidden();
+});
