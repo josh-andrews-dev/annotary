@@ -667,6 +667,61 @@ check "a failed first install keeps no previous check" test ! -e "$r/$app/health
 check "a failed first install has no complaint about the check" test -z "$(grep 'previous health check' <<< "$out")"
 check "a failed first install still says there is nothing to roll back to" grep -q 'no previous binary' <<< "$out"
 
+# 21. The sandbox content origin: optional settings, added to the env file like --url, and its own
+# Tailscale Service on the sandbox port. Without them nothing changes.
+SB=https://annotary-sandbox.example.ts.net
+r=$tmp/nosandbox; mkdir -p "$r"
+run "$r" "$tmp/v1" 1
+check "no sandbox settings: installs" test "$rc" -eq 0
+check "no sandbox settings: the env file has no sandbox key" test -z "$(grep SANDBOX "$r/etc/annotary/env")"
+check "no sandbox settings: tailscale serves only the server" \
+  test "$(grep -c '^tailscale serve' "$r/calls.log")" = 1
+r=$tmp/sandbox; mkdir -p "$r"
+install_with "$r" --binary "$tmp/v1" --src "$tmp/src" --url "$URL" --sandbox-port 7378 --sandbox-url "$SB"
+check "sandbox port and URL: installs" test "$rc" -eq 0
+check "sandbox port and URL: the env file holds the port" grep -qx 'ANNOTARY_SANDBOX_PORT=7378' "$r/etc/annotary/env"
+check "sandbox port and URL: the env file holds the URL" grep -qx "ANNOTARY_SANDBOX_URL=$SB" "$r/etc/annotary/env"
+check "sandbox port and URL: no Service, no tailscale" test -z "$(grep '^tailscale' "$r/calls.log")"
+install_with "$r" --binary "$tmp/v2" --src "$tmp/src" --url "$URL"
+check "a later install without them keeps the sandbox keys" \
+  test "$(grep -c '^ANNOTARY_SANDBOX_' "$r/etc/annotary/env")" = 2
+r=$tmp/sandboxts; mkdir -p "$r"
+TS_TAGGED=1 install_with "$r" --binary "$tmp/v1" --src "$tmp/src" --url "$URL" --tailscale-service svc:annotary \
+  --sandbox-port 7378 --sandbox-url "$SB" --sandbox-tailscale-service svc:annotary-sandbox
+check "sandbox Service: installs" test "$rc" -eq 0
+check "sandbox Service: the server's Service still serves 7377" \
+  grep -q '^tailscale serve --service=svc:annotary --https=443 --bg --yes http://127.0.0.1:7377$' "$r/calls.log"
+check "sandbox Service: serves the sandbox port" \
+  grep -q '^tailscale serve --service=svc:annotary-sandbox --https=443 --bg --yes http://127.0.0.1:7378$' "$r/calls.log"
+: > "$r/calls.log"
+TS_TAGGED=1 install_with "$r" --binary "$tmp/v2" --src "$tmp/src" --sandbox-tailscale-service svc:annotary-sandbox
+check "sandbox Service alone, port from the env file: serves it" \
+  grep -q '^tailscale serve --service=svc:annotary-sandbox --https=443 --bg --yes http://127.0.0.1:7378$' "$r/calls.log"
+check "sandbox Service alone: no other Service" test "$(grep -c '^tailscale serve' "$r/calls.log")" = 1
+r=$tmp/sandboxuntagged; mkdir -p "$r"
+install_with "$r" --binary "$tmp/v1" --src "$tmp/src" --url "$URL" --sandbox-port 7378 --sandbox-tailscale-service svc:annotary-sandbox
+check "untagged sandbox Service: says it waits" grep -q 'so svc:annotary-sandbox is not served yet' <<< "$out"
+check "untagged sandbox Service: no tailscale serve" test -z "$(grep 'tailscale serve' "$r/calls.log")"
+refused() { # refused <description> <installer args...>: exits 1 with nothing on the host
+  local r=$tmp/refused-$RANDOM
+  mkdir -p "$r"
+  install_with "$r" --binary "$tmp/v1" --src "$tmp/src" --url "$URL" "${@:2}"
+  check "$1 is refused" test "$rc" -eq 1
+  check "$1 changes nothing" test ! -e "$r/etc/annotary/env"
+}
+refused "a sandbox Service without a port" --sandbox-tailscale-service svc:annotary-sandbox
+check "a sandbox Service without a port says what it needs" grep -q 'needs a sandbox port' <<< "$out"
+refused "sandbox port 0" --sandbox-port 0
+refused "sandbox port 65536" --sandbox-port 65536
+refused "a sandbox port that is not a number" --sandbox-port 7378x
+refused "the server's own port as the sandbox port" --sandbox-port 7377
+refused "a sandbox URL that is not one" --sandbox-url 'https://x.example.com/a path'
+refused "a sandbox Service that is not svc:NAME" --sandbox-port 7378 --sandbox-tailscale-service annotary
+refused "the server's Service as the sandbox's" --tailscale-service svc:annotary --sandbox-port 7378 \
+  --sandbox-tailscale-service svc:annotary
+install_with "$tmp/sandboxts" --binary "$tmp/v2" --src "$tmp/src" --sandbox-port 65535
+check "port 65535 is a port" test "$rc" -eq 0
+
 check "no .new files left" test -z "$(find "$tmp" -name '*.new')"
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi

@@ -77,7 +77,30 @@ pub struct Question {
     /// A digest of the row (without its `Decided` cell) and the section's text: an Answer given
     /// on a Version whose digest differs is flagged `changed`.
     pub digest: String,
+    /// What the Question asks, in words: its place block's text (the key and its punctuation
+    /// left out), or a site's `title`. Shown, never part of the digest.
+    pub title: Option<String>,
+    /// A site Question's page (`pricing.html#plans`); `None` for Markdown.
+    pub page: Option<String>,
+    /// Each Option's words (its block's text, or a site's `label` / `desc`), in option order;
+    /// an Option the prose never describes has none.
+    pub labels: Vec<OptionLabel>,
 }
+
+/// An Option's words: a short `label` and an optional one-line `desc`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionLabel {
+    pub id: String,
+    pub label: String,
+    pub desc: Option<String>,
+}
+
+/// Longest title, label and description kept, in characters (longer ones end in `…`).
+pub const TITLE_MAX: usize = 200;
+pub const LABEL_MAX: usize = 80;
+pub const DESC_MAX: usize = 300;
+/// The file a site declares its Questions in, at its root.
+pub const SITE_FILE: &str = "annotary.questions.json";
 
 impl Question {
     pub fn is_decided(&self) -> bool {
@@ -86,6 +109,78 @@ impl Question {
     pub fn has_option(&self, id: &str) -> bool {
         self.options.iter().any(|o| o == id)
     }
+    /// Equal but for the words shown (`title`, `labels`, `page`): what a commit from a CLI that
+    /// does not send them is checked by.
+    pub fn same_core(&self, other: &Question) -> bool {
+        let strip = |q: &Question| Question { title: None, page: None, labels: Vec::new(), ..q.clone() };
+        strip(self) == strip(other)
+    }
+    /// The words of Option `id`, when there are some.
+    pub fn label_of(&self, id: &str) -> Option<&OptionLabel> {
+        self.labels.iter().find(|l| l.id == id)
+    }
+}
+
+/// Collapse whitespace and cut to `max` characters on a word boundary, ending in `…`.
+fn clip(text: &str, max: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max {
+        return collapsed;
+    }
+    let cut: String = collapsed.chars().take(max.saturating_sub(1)).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i > max / 2 => cut[..i].to_string(),
+        _ => cut,
+    };
+    format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '.']))
+}
+
+/// Drop a leading `KEY` and the punctuation after it (`D1. Where it runs` → `Where it runs`).
+fn title_from(text: &str, key: &str) -> Option<String> {
+    let t = text.trim();
+    let rest = match t.strip_prefix(key) {
+        Some(r) if !r.starts_with(|c: char| is_word(c)) => r.trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '.' | ')' | ':' | '-' | '\u{2014}' | '\u{2013}')
+        }),
+        _ => t,
+    };
+    let rest = rest.trim();
+    (!rest.is_empty()).then(|| clip(rest, TITLE_MAX))
+}
+
+/// An Option block's words after its lead (`Recommended: A.`, `B)`, `Option C —`): the label
+/// runs to the first sentence or clause break, the rest is the description.
+fn label_from(text: &str, id: &str) -> Option<OptionLabel> {
+    let mut s = text.trim_start();
+    for w in LEAD_WORDS {
+        if s.len() > w.len() && s.is_char_boundary(w.len()) && s[..w.len()].eq_ignore_ascii_case(w) {
+            let rest = &s[w.len()..];
+            if rest.starts_with([':', ' ']) {
+                s = rest.trim_start_matches(':').trim_start();
+                break;
+            }
+        }
+    }
+    let s = s.strip_prefix(id)?;
+    let s = s.trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '.' | ')' | ':' | '-' | '\u{2014}' | '\u{2013}')
+    });
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() {
+        return None;
+    }
+    let breaks = [". ", " \u{2014} ", " \u{2013} ", " - ", ": ", "; "];
+    let cut = breaks.iter().filter_map(|b| s.find(b).map(|i| (i, b.len()))).min();
+    let (label, desc) = match cut {
+        Some((i, n)) if i > 0 => (s[..i].to_string(), s[i + n..].trim().to_string()),
+        _ => (s.trim_end_matches('.').to_string(), String::new()),
+    };
+    let desc = desc.trim_end_matches('.').trim().to_string();
+    Some(OptionLabel {
+        id: id.to_string(),
+        label: clip(&label, LABEL_MAX),
+        desc: (!desc.is_empty()).then(|| clip(&desc, DESC_MAX)),
+    })
 }
 
 /// What [`find`] answers.
@@ -593,6 +688,9 @@ pub fn find(md: &str) -> Found {
                 lines: None,
                 places: Vec::new(),
                 digest: String::new(),
+                title: None,
+                page: None,
+                labels: Vec::new(),
             },
         ));
     }
@@ -671,8 +769,14 @@ pub fn find(md: &str) -> Found {
             });
             if let Some(b) = hit {
                 q.places.push(OptionPlace { id: id.clone(), place: b.place() });
+                // A loose item's words are in its paragraph, which only its `lead` holds.
+                let words = if b.text.trim().is_empty() { &b.lead } else { &b.text };
+                if let Some(l) = label_from(words, id) {
+                    q.labels.push(l);
+                }
             }
         }
+        q.title = title_from(&place.text, &q.key);
         let body = src[(section.0 as usize - 1)..(section.1 as usize).min(src.len())].join("\n");
         q.digest = digest(&[&row_without(text, r, table.decided), &body]);
         q.place = Some(place.place());
@@ -877,6 +981,9 @@ fn question_json(q: &Question) -> Value {
             Value::Object(m)
         }).collect::<Vec<_>>(),
         "digest": q.digest,
+        "title": q.title,
+        "page": q.page,
+        "labels": q.labels.iter().map(|l| json!({ "id": l.id, "label": l.label, "desc": l.desc })).collect::<Vec<_>>(),
     })
 }
 
@@ -942,6 +1049,34 @@ pub fn from_json(v: &Value) -> Option<Vec<Question>> {
             places.push(OptionPlace { id: id.to_string(), place: place_of(p)? });
         }
         let digest = q["digest"].as_str().filter(|d| d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        // Questions stored before titles and labels (schema v8) have none of these keys.
+        let text = |v: &Value, max: usize| -> Option<Option<String>> {
+            match v {
+                Value::Null => Some(None),
+                Value::String(s) if s.chars().count() <= max + 1 => Some(Some(s.clone())),
+                _ => None,
+            }
+        };
+        let title = text(&q["title"], TITLE_MAX)?;
+        let page = text(&q["page"], PAGE_MAX)?;
+        if page.as_deref().is_some_and(|p| !is_site_page(p)) {
+            return None;
+        }
+        let mut labels = Vec::new();
+        match &q["labels"] {
+            Value::Null => {}
+            Value::Array(ls) => {
+                for l in ls {
+                    let id = l["id"].as_str().filter(|i| options.iter().any(|o| o == i))?;
+                    if labels.iter().any(|x: &OptionLabel| x.id == id) {
+                        return None;
+                    }
+                    let label = text(&l["label"], LABEL_MAX)??;
+                    labels.push(OptionLabel { id: id.to_string(), label, desc: text(&l["desc"], DESC_MAX)? });
+                }
+            }
+            _ => return None,
+        }
         out.push(Question {
             key: key.to_string(),
             row: line_of(&q["row"])?,
@@ -953,9 +1088,240 @@ pub fn from_json(v: &Value) -> Option<Vec<Question>> {
             lines,
             places,
             digest: digest.to_string(),
+            title,
+            page,
+            labels,
         });
     }
     Some(out)
+}
+
+// ---------------------------------------------------------------- a site's annotary.questions.json
+
+/// Longest `page` of a site Question (a site path with an optional `#fragment`).
+pub const PAGE_MAX: usize = 512;
+
+/// Whether `page` names a page of a site: a relative path (no `..`, `.` or empty segments, no
+/// scheme or query, nothing under `_annotary/`, no backslash or control character) with an
+/// optional `#fragment`.
+fn is_site_page(page: &str) -> bool {
+    let path = page.split('#').next().unwrap_or("");
+    !path.is_empty()
+        && page.len() <= PAGE_MAX
+        && !path.starts_with('/')
+        && !path.contains([':', '?'])
+        && !path.starts_with("_annotary/")
+        && !page.contains('\\')
+        && !page.chars().any(char::is_control)
+        && path.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+/// The Questions a site declares in [`SITE_FILE`]:
+///
+/// ```json
+/// {"questions": [{"key": "D1", "title": "Which hero?", "page": "index.html#hero",
+///   "options": [{"id": "A", "label": "Split", "desc": "Image right"}, {"id": "B", "label": "Centered"}],
+///   "recommended": "A", "decided": null}]}
+/// ```
+///
+/// A bare array is read the same. Each Question follows the decisions table's rules (a key, 2 to
+/// 6 option ids, never `other`, a recommended id among them); a malformed one is skipped with a
+/// warning, and a file that is not JSON is one warning and no Questions. `row` is the Question's
+/// 1-based position in the file.
+pub fn find_site(text: &str) -> Found {
+    let mut found = Found::default();
+    let v: Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => {
+            found.warnings.push(format!("{SITE_FILE} is not valid JSON ({e}); no Questions declared"));
+            return found;
+        }
+    };
+    let list = match &v {
+        Value::Array(a) => a,
+        Value::Object(o) => match o.get("questions") {
+            Some(Value::Array(a)) => a,
+            _ => {
+                found.warnings.push(format!("{SITE_FILE} has no \"questions\" list; no Questions declared"));
+                return found;
+            }
+        },
+        _ => {
+            found.warnings.push(format!("{SITE_FILE} must be a JSON object or list; no Questions declared"));
+            return found;
+        }
+    };
+    for (i, item) in list.iter().enumerate() {
+        let n = i + 1;
+        let warn = |w: &mut Vec<String>, why: String| w.push(format!("{SITE_FILE} question {n}: {why}; skipped"));
+        if found.questions.len() == QUESTIONS_MAX {
+            found.warnings.push(format!("{SITE_FILE}: more than {QUESTIONS_MAX} Questions; ignoring the rest"));
+            break;
+        }
+        let Some(key) = item["key"].as_str().map(str::trim) else {
+            warn(&mut found.warnings, "missing \"key\"".into());
+            continue;
+        };
+        if !is_key(key) || is_thread_key(key) {
+            warn(
+                &mut found.warnings,
+                format!("{key:?} is not a valid key (use letters, digits, and -, up to {KEY_MAX} characters)"),
+            );
+            continue;
+        }
+        if found.questions.iter().any(|q| q.key == key) {
+            warn(&mut found.warnings, format!("duplicate key {key}"));
+            continue;
+        }
+        let Some(raw) = item["options"].as_array() else {
+            warn(&mut found.warnings, format!("{key} has no \"options\" list"));
+            continue;
+        };
+        let mut options = Vec::new();
+        let mut labels = Vec::new();
+        let mut bad = None;
+        for o in raw {
+            let (id, label, desc) = match o {
+                Value::String(id) => (id.trim().to_string(), None, None),
+                Value::Object(_) => (
+                    o["id"].as_str().unwrap_or("").trim().to_string(),
+                    o["label"].as_str().map(str::trim).filter(|l| !l.is_empty()),
+                    o["desc"].as_str().map(str::trim).filter(|d| !d.is_empty()),
+                ),
+                _ => (String::new(), None, None),
+            };
+            if !is_key(&id) || id.eq_ignore_ascii_case(OTHER) || options.contains(&id) {
+                bad = Some(format!(
+                    "{key}: {id:?} is not a valid option ID (use unique letters, digits, and -; cannot be \"other\")"
+                ));
+                break;
+            }
+            if let Some(l) = label {
+                labels.push(OptionLabel {
+                    id: id.clone(),
+                    label: clip(l, LABEL_MAX),
+                    desc: desc.map(|d| clip(d, DESC_MAX)),
+                });
+            }
+            options.push(id);
+        }
+        if let Some(b) = bad {
+            warn(&mut found.warnings, b);
+            continue;
+        }
+        if options.len() < OPTIONS_MIN || options.len() > OPTIONS_MAX {
+            warn(
+                &mut found.warnings,
+                format!("{key} has {} options; a Question must have {OPTIONS_MIN} to {OPTIONS_MAX}", options.len()),
+            );
+            continue;
+        }
+        let rec = item["recommended"].as_str().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
+        let rec = match rec {
+            Some(r) if options.contains(&r) => Some(r),
+            Some(r) => {
+                found
+                    .warnings
+                    .push(format!("{SITE_FILE} question {n}: recommended option {r:?} is not one of {key}'s options"));
+                None
+            }
+            None => None,
+        };
+        let page = item["page"].as_str().map(str::trim).filter(|p| !p.is_empty());
+        let page = match page {
+            Some(p) if is_site_page(p) => Some(p.to_string()),
+            Some(p) => {
+                found.warnings.push(format!("{SITE_FILE} question {n}: page {p:?} is not in the site; omitted"));
+                None
+            }
+            None => None,
+        };
+        let title = item["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| clip(t, TITLE_MAX));
+        let decided = item["decided"].as_str().map(str::trim).filter(|d| !d.is_empty()).map(str::to_string);
+        let words: Vec<String> =
+            labels.iter().map(|l| format!("{}={}|{}", l.id, l.label, l.desc.as_deref().unwrap_or(""))).collect();
+        let digest = digest(&[
+            key,
+            &options.join(","),
+            rec.as_deref().unwrap_or(""),
+            title.as_deref().unwrap_or(""),
+            page.as_deref().unwrap_or(""),
+            &words.join("\n"),
+        ]);
+        found.questions.push(Question {
+            key: key.to_string(),
+            row: n as u32,
+            cell: 0,
+            options,
+            rec,
+            decided,
+            place: None,
+            lines: None,
+            places: Vec::new(),
+            digest,
+            title,
+            page,
+            labels,
+        });
+    }
+    found
+}
+
+/// [`fill_decided`] for a site's [`SITE_FILE`]: sets `"decided"` on each listed Question whose
+/// `decided` is empty or absent, and answers the file as pretty JSON (unchanged text when
+/// nothing was filled or the file is not JSON).
+pub fn fill_site_decided(text: &str, fills: &[(String, String)]) -> (String, usize) {
+    let Ok(mut v) = serde_json::from_str::<Value>(text) else { return (text.to_string(), 0) };
+    let list = match &mut v {
+        Value::Array(a) => a,
+        Value::Object(o) => match o.get_mut("questions") {
+            Some(Value::Array(a)) => a,
+            _ => return (text.to_string(), 0),
+        },
+        _ => return (text.to_string(), 0),
+    };
+    let mut n = 0;
+    for item in list.iter_mut() {
+        let Some(key) = item["key"].as_str().map(str::trim).map(str::to_string) else { continue };
+        let empty = item["decided"].as_str().is_none_or(|d| d.trim().is_empty());
+        if let (Some((_, text)), true, Some(obj)) = (fills.iter().find(|(k, _)| *k == key), empty, item.as_object_mut())
+        {
+            obj.insert("decided".into(), Value::String(text.clone()));
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return (text.to_string(), 0);
+    }
+    let mut out = serde_json::to_string_pretty(&v).unwrap_or_else(|_| text.to_string());
+    out.push('\n');
+    (out, n)
+}
+
+/// [`check_recorded`] for a site: the head's answered, undecided Questions must be decided in
+/// the pushed [`SITE_FILE`] (`text`, its Questions `local`). A missing one's `text` is the
+/// `"decided"` line to add.
+pub fn check_recorded_site(head: &[Question], local: &[Question], texts: &[(String, String)]) -> Recorded {
+    let mut out = Recorded::default();
+    for (key, text) in texts {
+        let Some(h) = head.iter().find(|q| &q.key == key) else { continue };
+        if h.is_decided() {
+            continue;
+        }
+        match local.iter().find(|q| &q.key == key) {
+            None => out.notes.push(format!("{key} was removed; its answers ({text}) are not recorded")),
+            Some(l) if l.options != h.options => {
+                out.notes.push(format!("{key}'s options changed; its answers ({text}) are not recorded"))
+            }
+            Some(l) if l.is_decided() => {}
+            Some(l) => out.missing.push(Unrecorded {
+                key: key.clone(),
+                row: l.row,
+                text: format!("\"decided\": {}", Value::String(text.clone())),
+            }),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1284,5 +1650,118 @@ A new paragraph that is not Option A.\n";
             let last = rows - 1;
             assert_eq!(r.missing[last].text, format!("| D{last} | A, B | A (@rowan) |"));
         }
+    }
+
+    // spec: S52-01
+    #[test]
+    fn titles_and_option_words_come_from_the_prose_and_round_trip() {
+        let f = find(PLAN);
+        let d1 = q(&f, "D1");
+        assert_eq!(d1.title.as_deref(), Some("Where the service runs"));
+        assert_eq!(
+            d1.label_of("A"),
+            Some(&OptionLabel { id: "A".into(), label: "The existing box".into(), desc: None })
+        );
+        assert_eq!(d1.label_of("B").map(|l| l.label.as_str()), Some("A new VM"));
+        let d4 = q(&f, "D4");
+        assert_eq!(d4.title.as_deref(), Some("Which region"));
+        assert_eq!(d4.label_of("B").map(|l| l.label.as_str()), Some("eu-west"));
+        let back = from_json(&to_json(&f.questions)).unwrap();
+        assert_eq!(back, f.questions);
+        // A Question stored before titles (no `title`, `page`, `labels` keys) still reads.
+        let mut old = to_json(&f.questions);
+        for x in old.as_array_mut().unwrap() {
+            let o = x.as_object_mut().unwrap();
+            o.remove("title");
+            o.remove("page");
+            o.remove("labels");
+        }
+        let read = from_json(&old).unwrap();
+        assert!(read.iter().zip(&f.questions).all(|(a, b)| a.same_core(b) && a.title.is_none()));
+    }
+
+    // spec: S52-01
+    #[test]
+    fn a_loose_list_gives_its_options_words_too() {
+        let md = "| Decision | Options | Decided |\n|---|---|---|\n| D1 | A, B | |\n\n## D1. Which\n\n- A. The box.\n\n- B. A VM. It costs more.\n";
+        let f = find(md);
+        let d1 = q(&f, "D1");
+        assert_eq!(d1.label_of("A").map(|l| l.label.as_str()), Some("The box"));
+        assert_eq!(d1.label_of("B").and_then(|l| l.desc.as_deref()), Some("It costs more"));
+    }
+
+    // spec: S52-01
+    #[test]
+    fn option_words_split_into_a_label_and_a_description() {
+        let l = label_from("Recommended: A. Separate content origin. Cookies never reach it.", "A").unwrap();
+        assert_eq!(l.label, "Separate content origin");
+        assert_eq!(l.desc.as_deref(), Some("Cookies never reach it"));
+        let l = label_from("B \u{2014} Zip upload \u{2014} simpler, but no dedup", "B").unwrap();
+        assert_eq!((l.label.as_str(), l.desc.as_deref()), ("Zip upload", Some("simpler, but no dedup")));
+        assert_eq!(label_from("C.", "C"), None);
+        let long = format!("A. {}", "word ".repeat(60));
+        assert!(label_from(&long, "A").unwrap().label.chars().count() <= LABEL_MAX);
+    }
+
+    const SITE: &str = r#"{"questions": [
+  {"key": "D1", "title": "Which hero?", "page": "index.html#hero",
+   "options": [{"id": "A", "label": "Split", "desc": "Image on the right"}, {"id": "B", "label": "Centered"}],
+   "recommended": "A", "decided": null},
+  {"key": "D2", "options": ["A", "B", "C"], "decided": "B"},
+  {"key": "t3", "options": ["A", "B"]},
+  {"key": "D3", "options": ["A"]},
+  {"key": "D4", "options": ["A", "other"]},
+  {"key": "D5", "options": ["A", "B"], "page": "../secret.html", "recommended": "Z"}
+]}"#;
+
+    // spec: S52-02
+    #[test]
+    fn a_site_declares_questions_in_its_json_file() {
+        let f = find_site(SITE);
+        let keys: Vec<&str> = f.questions.iter().map(|q| q.key.as_str()).collect();
+        assert_eq!(keys, ["D1", "D2", "D5"]);
+        let d1 = &f.questions[0];
+        assert_eq!(d1.title.as_deref(), Some("Which hero?"));
+        assert_eq!(d1.page.as_deref(), Some("index.html#hero"));
+        assert_eq!(d1.rec.as_deref(), Some("A"));
+        assert_eq!(d1.label_of("A").unwrap().desc.as_deref(), Some("Image on the right"));
+        assert_eq!(d1.row, 1);
+        assert!(f.questions[1].is_decided());
+        assert_eq!(f.questions[2].page, None);
+        assert_eq!(f.questions[2].rec, None);
+        assert_eq!(f.warnings.len(), 5, "{:?}", f.warnings);
+        assert_eq!(from_json(&to_json(&f.questions)).unwrap(), f.questions);
+        assert_eq!(find_site("[").questions.len(), 0);
+        assert_eq!(find_site("[").warnings.len(), 1);
+        assert_eq!(find_site(r#"[{"key":"Q","options":["A","B"]}]"#).questions.len(), 1);
+        for bad in ["javascript:alert(1)", "_annotary/bridge.js", "a.html?x=1", "https://example.com/", "/abs.html"] {
+            let text = format!(r#"[{{"key":"Q","options":["A","B"],"page":"{bad}"}}]"#);
+            assert_eq!(find_site(&text).questions[0].page, None, "{bad}");
+            let mut stored = to_json(&find_site(r#"[{"key":"Q","options":["A","B"]}]"#).questions);
+            stored[0]["page"] = serde_json::json!(bad);
+            assert!(from_json(&stored).is_none(), "{bad} read back from stored JSON");
+        }
+        assert!(is_site_page("pricing.html#plans") && is_site_page("docs/a.html#x:y"));
+    }
+
+    // spec: S52-04
+    #[test]
+    fn a_site_file_is_filled_and_checked_like_a_decisions_table() {
+        let head = find_site(SITE).questions;
+        let texts = vec![("D1".to_string(), "A (@rowan, 2026-11-29)".to_string()), ("D2".into(), "C (@sam)".into())];
+        let r = check_recorded_site(&head, &head, &texts);
+        assert_eq!(r.missing.len(), 1);
+        assert_eq!(r.missing[0].key, "D1");
+        assert_eq!(r.missing[0].text, r#""decided": "A (@rowan, 2026-11-29)""#);
+        let (filled, n) = fill_site_decided(SITE, &texts);
+        assert_eq!(n, 1, "D2 is already decided");
+        let after = find_site(&filled).questions;
+        assert_eq!(after[0].decided.as_deref(), Some("A (@rowan, 2026-11-29)"));
+        assert_eq!(after[1].decided.as_deref(), Some("B"));
+        assert!(check_recorded_site(&head, &after, &texts).missing.is_empty());
+        assert_eq!(fill_site_decided("not json", &texts), ("not json".to_string(), 0));
+        let removed: Vec<Question> = after[1..].to_vec();
+        let r = check_recorded_site(&head, &removed, &texts);
+        assert!(r.missing.is_empty() && r.notes.len() == 1);
     }
 }

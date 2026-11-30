@@ -267,6 +267,9 @@ The developer wants one place where humans and agents, with equal standing, can 
 181. As an author who puts decisions to my readers, I want the decisions table I already write (columns `Decision`, `Options`, `Decided`) to become controls in the Document, at each decision in the text and in the table itself, so that a reviewer answers each decision with a tap and everyone sees who chose what, and an agent reads the answers through the CLI. (The table is the declaration; `docs/decisions.md`, 2026-11-20.)
 182. As a reviewer or an agent mid-review, I want to ask a Question with a few short answers on a Thread, without pushing a Version, so that a follow-up choice can be put while the review is open and answered with a tap.
 183. As an author, I want `pull` to hand me the Document with the answers written into its `Decided` cells and `push` to refuse a file that leaves them out, so that the Markdown records every decision while Annotary's server never writes Markdown.
+184. As an author or an agent, I want to push a static HTML site (a folder of pages, styles, scripts and images, no server code) as one Document with Versions, so that it is reviewed like Markdown at one link, offline and isolated from the Annotary session that shows it (ADR 0003).
+185. As a reviewer, I want to comment on a page of a site, or pin an element or a piece of text on it, and have the comment follow it to the next Version or show as orphaned, so that feedback on a prototype stays where it was given.
+186. As an author who puts decisions to my readers, I want each Question to carry a title and a label and a short description per Option, from my decisions table or from a site's `annotary.questions.json`, and an answer to carry a note, so that the choices read clearly wherever they are shown.
 
 ## Implementation Decisions
 

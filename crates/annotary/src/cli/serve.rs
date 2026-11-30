@@ -1,5 +1,8 @@
 //! `annotary serve [--port 7377] [--bind 127.0.0.1] [--allow-remote] [--url URL|none]
-//! [--link-base URL|none] [--setup-only] [--verify-edge on|off]`.
+//! [--link-base URL|none] [--sandbox-url URL|none] [--sandbox-port PORT] [--setup-only]
+//! [--verify-edge on|off]`. ADR 0003: `--sandbox-port` binds a loopback listener that serves only
+//! HTML site files, `--sandbox-url` names the origin browsers reach it at (env
+//! `ANNOTARY_SANDBOX_PORT` / `ANNOTARY_SANDBOX_URL`; not stored).
 //!
 //! Foreground, logs to stderr, loopback unless `--allow-remote` (ticket 18: `--bind` a Tailscale /
 //! LAN address so a phone reaches the API; a warning is logged). `--url` / `--link-base` store
@@ -70,6 +73,15 @@ pub struct ServeArgs {
     /// ticket-07 name, kept as an alias
     #[arg(long, alias = "verify-placements", default_value = "on", value_name = "on|off", value_parser = ["on", "off"])]
     pub verify_edge: String,
+    // ---- ADR 0003 ----
+    /// Origin browsers load HTML sites from (https://…) when separate from this server; use
+    /// `none` to serve sites on this host
+    #[arg(long, env = "ANNOTARY_SANDBOX_URL", value_name = "URL")]
+    pub sandbox_url: Option<String>,
+    /// Serve HTML site files from a second loopback listener on PORT
+    #[arg(long, env = "ANNOTARY_SANDBOX_PORT", value_name = "PORT")]
+    pub sandbox_port: Option<u16>,
+    // ---- end ADR 0003 ----
     // ---- CMD-23 ----
     /// Print the store schema this binary runs (`SCHEMA_VERSION`) and exit without touching the
     /// data dir; `deploy/install-linux.sh` compares it with `store/meta.json` before a deploy
@@ -136,6 +148,12 @@ pub fn run(ctx: &Ctx, args: ServeArgs) -> CliResult<()> {
         server::parse_bind_ex(&args.bind, args.allow_remote).map_err(|m| CliError::usage(m).hint(LOOPBACK_HINT))?;
     let url_flag = parse_url_flag("--url", args.url.as_deref())?;
     let link_flag = parse_url_flag("--link-base", args.link_base.as_deref())?;
+    // ADR 0003: not stored; `none` or empty is the same as leaving it out.
+    let sandbox_url = parse_url_flag("--sandbox-url", args.sandbox_url.as_deref())?.flatten();
+    if args.sandbox_port == Some(args.port) && args.port != 0 {
+        return Err(CliError::usage(format!("--sandbox-port {} cannot match the server port", args.port))
+            .hint("choose a separate port for the sandbox, e.g., --sandbox-port 7378"));
+    }
 
     ctx.data.ensure()?;
     let store_dir = ctx.data.store();
@@ -193,6 +211,15 @@ pub fn run(ctx: &Ctx, args: ServeArgs) -> CliResult<()> {
             server::BindError::Io(a, e) => CliError::refused(format!("cannot bind {a}: {e}"))
                 .hint("is another annotary serve running? try --port"),
         })?;
+        let sandbox_listener = match args.sandbox_port {
+            Some(port) => {
+                let (l, _) = server::bind(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port, false)
+                    .await
+                    .map_err(|e| CliError::refused(format!("cannot bind sandbox port: {e}")).hint("try a different --sandbox-port"))?;
+                Some(l)
+            }
+            None => None,
+        };
         if !store.is_set_up()? {
             let outcome = first_run(&store, &store_dir)?;
             print_credential_note(&outcome, &ctx.data.config_toml());
@@ -221,10 +248,25 @@ pub fn run(ctx: &Ctx, args: ServeArgs) -> CliResult<()> {
             _ => {}
         }
         // ---- end ticket 18 ----
+        if let Some(l) = &sandbox_listener {
+            let at = l.local_addr().map(server::url_for).unwrap_or_default();
+            match &sandbox_url {
+                Some(u) => tracing::info!("HTML sites: {u} (sandbox listener {at})"),
+                None => tracing::info!("HTML sites: sandbox listener {at}"),
+            }
+        }
         crate::update::at_serve_start(&ctx.data.root);
         tracing::info!("press Ctrl-C to stop");
-        server::run(store.clone(), listener, ctx.data.server_json(), ctx.data.root.clone(), server::shutdown_signal())
-            .await
+        let sandbox = server::Sandbox { url: sandbox_url, listener: sandbox_listener };
+        server::run_with(
+            store.clone(),
+            listener,
+            sandbox,
+            ctx.data.server_json(),
+            ctx.data.root.clone(),
+            server::shutdown_signal(),
+        )
+        .await
             .map_err(|e| CliError::internal(format!("server error: {e}")))?;
         tracing::info!("stopped");
         Ok::<(), CliError>(())

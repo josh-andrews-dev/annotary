@@ -4,10 +4,11 @@
 //! | route | right | what |
 //! |---|---|---|
 //! | `GET /api/v1/docs/{id}/questions?version=N` | read | `{id, name, version, head, questions: [...]}`: every Question of Version N (default the head) and the Threads' Questions, each with its Answers as they stood on N |
-//! | `PUT /api/v1/docs/{id}/questions/{key}/answer {option: ID\|null, version}` | comment | the caller's Answer (`null` withdraws); `{key, option, changed, version, question}`; 404 unknown key, 400 `invalid_answer`, 409 `decided` / `not_head` / `deleted` |
+//! | `PUT /api/v1/docs/{id}/questions/{key}/answer {option: ID\|null, version, note?}` | comment | the caller's Answer (`null` withdraws); `{key, option, changed, version, question}`; 404 unknown key, 400 `invalid_answer`, 409 `decided` / `not_head` / `deleted` |
 //!
-//! A Question as JSON: `{key, source: "table"|"thread", options: [{id, label, place}], rec,
-//! decided, row, place, lines, thread, answers: [{by, option, at, version, changed}]}`. The web
+//! A Question as JSON: `{key, source: "table"|"thread", title, page, options: [{id, label, text,
+//! desc, place}], rec, decided, row, place, lines, thread, answers: [{by, option, at, version,
+//! changed, note}]}` (`label` is a Thread Question's label, `text` / `desc` every Option's words). The web
 //! page and the card renderer read the same [`Shown`] list, so the page and the API agree.
 
 use axum::Json;
@@ -33,6 +34,8 @@ pub struct ShownAnswer {
     pub version: u32,
     /// Given on a Version whose Question read differently (its row or its section changed since).
     pub changed: bool,
+    /// The words given with it (an Other…'s reason).
+    pub note: Option<String>,
 }
 
 /// One Option as shown: its id, the label of a Thread's Question, its own block in the prose.
@@ -41,6 +44,10 @@ pub struct ShownOption {
     pub id: String,
     pub label: Option<String>,
     pub place: Option<Place>,
+    /// The Option's words (the prose's or a site's `label`; a Thread Question's label) and its
+    /// one-line description, for the Decision cards (ADR 0003 / D4).
+    pub text: Option<String>,
+    pub desc: Option<String>,
 }
 
 /// A Question as the API, the page and the CLI show it.
@@ -49,6 +56,10 @@ pub struct Shown {
     pub key: String,
     /// From the decisions table (else asked on a Thread).
     pub table: bool,
+    /// What it asks in words (the place's text, a site's `title`, a Thread's root body line).
+    pub title: Option<String>,
+    /// A site Question's page (`pricing.html#plans`).
+    pub page: Option<String>,
     pub options: Vec<ShownOption>,
     pub rec: Option<String>,
     pub decided: Option<String>,
@@ -112,6 +123,7 @@ pub fn shown(
                 at: a.at.clone(),
                 version: a.version,
                 changed: matches!((digest, &a.digest), (Some(d), Some(ad)) if d != ad),
+                note: a.note.clone(),
             })
             .collect()
     };
@@ -121,6 +133,8 @@ pub fn shown(
         out.push(Shown {
             key: x.key.clone(),
             table: true,
+            title: x.title.clone(),
+            page: x.page.clone(),
             options: x
                 .options
                 .iter()
@@ -128,6 +142,8 @@ pub fn shown(
                     id: id.clone(),
                     label: None,
                     place: x.places.iter().find(|p| &p.id == id).map(|p| p.place.clone()),
+                    text: x.label_of(id).map(|l| l.label.clone()),
+                    desc: x.label_of(id).and_then(|l| l.desc.clone()),
                 })
                 .collect(),
             rec: x.rec.clone(),
@@ -145,10 +161,18 @@ pub fn shown(
         out.push(Shown {
             key: t.id.clone(),
             table: false,
+            title: t
+                .root
+                .body
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map(|l| l.chars().take(q::TITLE_MAX).collect()),
+            page: None,
             options: thread_option_ids(labels.len())
                 .into_iter()
                 .zip(labels)
-                .map(|(id, l)| ShownOption { id, label: Some(l), place: None })
+                .map(|(id, l)| ShownOption { id, label: Some(l.clone()), place: None, text: Some(l), desc: None })
                 .collect(),
             rec: None,
             decided: None,
@@ -171,14 +195,16 @@ pub fn shown_json(s: &Shown) -> Value {
     json!({
         "key": s.key,
         "source": if s.table { "table" } else { "thread" },
-        "options": s.options.iter().map(|o| json!({ "id": o.id, "label": o.label, "place": o.place.as_ref().map(place_json) })).collect::<Vec<_>>(),
+        "title": s.title,
+        "page": s.page,
+        "options": s.options.iter().map(|o| json!({ "id": o.id, "label": o.label, "text": o.text, "desc": o.desc, "place": o.place.as_ref().map(place_json) })).collect::<Vec<_>>(),
         "rec": s.rec,
         "decided": s.decided,
         "row": s.row,
         "place": s.place.as_ref().map(place_json),
         "lines": s.lines.map(|(a, b)| json!([a, b])),
         "thread": s.thread,
-        "answers": s.answers.iter().map(|a| json!({ "by": a.handle, "option": a.option, "at": a.at, "version": a.version, "changed": a.changed })).collect::<Vec<_>>(),
+        "answers": s.answers.iter().map(|a| json!({ "by": a.handle, "option": a.option, "at": a.at, "version": a.version, "changed": a.changed, "note": a.note })).collect::<Vec<_>>(),
     })
 }
 
@@ -226,6 +252,9 @@ pub struct AnswerBody {
     pub option: Option<String>,
     /// The head the caller saw.
     pub version: u32,
+    /// The words of the Answer (an Other…'s reason; at most 2,000 characters).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 pub async fn answer(
@@ -238,7 +267,10 @@ pub async fn answer(
     auth.require_right(&doc.vault_name, Right::Comment)?;
     let Json(body) = body?;
     let option = body.option.as_deref().map(str::trim).filter(|o| !o.is_empty());
-    let out = st.store.answer(&auth.0.member_id, &doc.id, &key, option, body.version).map_err(|e| match e {
+    let out = st
+        .store
+        .answer_with_note(&auth.0.member_id, &doc.id, &key, option, body.note.as_deref(), body.version)
+        .map_err(|e| match e {
         annotary_store::StoreError::QuestionNotFound { key, .. } => {
             ApiError::not_found(format!("no Question {key} in {} ({})", doc.head.name, doc.id))
                 .hint("`annotary show DOC` lists its Questions on the questions: line")

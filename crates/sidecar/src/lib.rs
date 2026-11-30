@@ -473,6 +473,8 @@ mod tests {
                     id: "k7q2m9xd".into(),
                     vault: "notes".into(),
                     base_version,
+                    kind: None,
+                    entry: None,
                     members: ms,
                     versions,
                     assets: assets
@@ -514,6 +516,7 @@ mod tests {
                             option: ["A", "B", "other"][o].into(),
                             version: at.version,
                             at: at.at,
+                            note: None,
                         })
                         .collect(),
                 }

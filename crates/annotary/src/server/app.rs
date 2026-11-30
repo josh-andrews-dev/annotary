@@ -40,6 +40,8 @@ pub struct AppState {
     /// `POST /login` and `POST /api/v1/login`.
     pub login_throttle: Arc<super::login_guard::LoginThrottle>,
     // ---- end CMD-4 ----
+    /// ADR 0003: where site content is served (`sandbox.rs`).
+    pub sandbox: super::sandbox::SandboxSettings,
 }
 
 impl AppState {
@@ -62,7 +64,14 @@ impl AppState {
             diffs: Arc::default(),
             diff_gate: Arc::new(tokio::sync::Semaphore::new(super::compare::CONCURRENT_DIFFS)),
             login_throttle: Arc::default(),
+            sandbox: Default::default(),
         }
+    }
+
+    /// ADR 0003: the sandbox's public URL and whether it has its own listener.
+    pub fn with_sandbox(mut self, url: Option<String>, separate: bool) -> AppState {
+        self.sandbox = super::sandbox::SandboxSettings { url, separate };
+        self
     }
 
     // ---- ticket 08 ----
@@ -91,6 +100,8 @@ impl AppState {
 /// `me/avatar`, `members/{handle}/avatar` and `/avatars/{hash}` (`avatars.rs`); `docs/{id}/markups`
 /// (`markups.rs`).
 pub fn router(state: AppState) -> Router {
+    // ADR 0003: without a sandbox listener the content routes share this host (same headers).
+    let content = if state.sandbox.separate { Router::new() } else { super::sandbox::routes() };
     use super::{
         access, actions, admin, assets, avatars, blobs, compare, docs, events, housekeeping, listing, markups,
         me_settings, members, mentions_page, pairing, questions, render, settings_page, threads, vaults, view, web,
@@ -175,6 +186,8 @@ pub fn router(state: AppState) -> Router {
         // Questions: the decisions table and the Answers (`questions.rs` has the table)
         .route("/api/v1/docs/{id}/questions", get(questions::list))
         .route("/api/v1/docs/{id}/questions/{key}/answer", put(questions::answer))
+        // ADR 0003: a capability to read one site Version on the content origin (`sandbox.rs`)
+        .route("/api/v1/docs/{id}/content-session", post(super::sandbox::create))
         // ---- ticket 08: the events log — long-poll / SSE (`events.rs` has the table) ----
         .route("/api/v1/events", get(events::list))
         // ---- end ticket 08 ----
@@ -216,6 +229,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/housekeeping", post(housekeeping::run_now))
         .route("/api/v1/settings/auto-purge", put(housekeeping::set_auto_purge))
         // ---- end ticket 13 ----
+        .merge(content)
         .fallback(not_found)
         // CMD-4: a cookie or form mutation from another site is refused (`login_guard.rs`).
         .layer(axum::middleware::from_fn(super::login_guard::refuse_cross_site))
@@ -240,6 +254,8 @@ async fn health(State(st): State<AppState>) -> axum::Json<serde_json::Value> {
         "public_url": st.store.public_url().ok().flatten(),
         "link_base": st.store.link_base().ok().flatten(),
         // ---- end ticket 18 ----
+        // ADR 0003: the origin site content is served from (null = this host).
+        "sandbox_url": st.sandbox.url,
     }))
 }
 

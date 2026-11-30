@@ -46,6 +46,8 @@ pub mod prefs;
 // ---- ticket 09 ----
 pub mod render;
 // ---- end ticket 09 ----
+// ADR 0003: the content origin of static HTML sites (`/s/{token}/…`, content sessions).
+pub mod sandbox;
 // CMD-23: the Settings screen (sidebar of groups, scope picker, the owner pages' frame).
 pub mod settings_page;
 pub mod sidecar;
@@ -199,6 +201,27 @@ pub async fn run(
     data_dir: PathBuf,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    run_with(store, listener, Sandbox::default(), server_json_path, data_dir, shutdown).await
+}
+
+/// ADR 0003: the site content origin `serve` was given: its public URL (`--sandbox-url`) and
+/// its own loopback listener (`--sandbox-port`), each optional.
+#[derive(Default)]
+pub struct Sandbox {
+    pub url: Option<String>,
+    pub listener: Option<TcpListener>,
+}
+
+/// [`run`] with a sandbox: a listener of its own serves only the content routes
+/// (`sandbox::router`) and stops with the main one, within `DRAIN_MAX` of the signal.
+pub async fn run_with(
+    store: Arc<Store>,
+    listener: TcpListener,
+    sandbox: Sandbox,
+    server_json_path: PathBuf,
+    data_dir: PathBuf,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
     let addr = listener.local_addr()?;
     let url = url_for(addr);
     let started_at = annotary_store::time::now();
@@ -207,7 +230,23 @@ pub async fn run(
     // CMD-1: a snapshot now, then every 15 min, for the backup to copy whole.
     let snapshotter =
         tokio::spawn(snapshots::ticker(store.clone(), info.data_dir.clone(), snapshots::interval_from_env()));
-    let state = AppState::new(store, url.clone(), started_at);
+    let sandbox_url = match (&sandbox.url, &sandbox.listener) {
+        (Some(u), _) => Some(u.clone()),
+        (None, Some(l)) => Some(url_for(l.local_addr()?)),
+        (None, None) => None,
+    };
+    let state = AppState::new(store, url.clone(), started_at).with_sandbox(sandbox_url, sandbox.listener.is_some());
+    // ADR 0003: the sandbox listener, stopped by the same shutdown flag as the long-polls.
+    let sandbox_task = sandbox.listener.map(|l| {
+        let mut stop = state.shutdown.clone();
+        let app = sandbox::router(state.clone());
+        tokio::spawn(async move {
+            let serve = axum::serve(l, app).with_graceful_shutdown(async move {
+                let _ = stop.wait_for(|s| *s).await;
+            });
+            let _ = serve.await;
+        })
+    });
     // ---- ticket 13: the hourly housekeeping ticker lives and dies with the listener ----
     let ticker = tokio::spawn(housekeeping::ticker(state.clone(), housekeeping::interval_from_env()));
     // ---- end ticket 13 ----
@@ -219,8 +258,12 @@ pub async fn run(
     // already closed by then and `server.json` is removed either way.
     let (fired_tx, fired_rx) = tokio::sync::oneshot::channel::<()>();
     let on_signal = state.clone();
+    // ADR 0003: when the signal fired, so the sandbox listener drains within the same DRAIN_MAX.
+    let fired_at: Arc<std::sync::Mutex<Option<tokio::time::Instant>>> = Arc::default();
+    let fired_at_set = fired_at.clone();
     let graceful = async move {
         shutdown.await;
+        *fired_at_set.lock().unwrap_or_else(|e| e.into_inner()) = Some(tokio::time::Instant::now());
         on_signal.begin_shutdown();
         let _ = fired_tx.send(());
     };
@@ -241,6 +284,16 @@ pub async fn run(
             Ok(())
         }
     };
+    // The main listener may also end without the signal (an accept error): the sandbox stops too.
+    state.begin_shutdown();
+    if let Some(mut t) = sandbox_task {
+        // One drain for both listeners: what is left of DRAIN_MAX since the signal, then aborted.
+        let since = fired_at.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(tokio::time::Instant::now);
+        if tokio::time::timeout_at(since + DRAIN_MAX, &mut t).await.is_err() {
+            tracing::warn!("shutdown: sandbox connections still open after {:?}; dropping them", DRAIN_MAX);
+            t.abort();
+        }
+    }
     ticker.abort(); // ticket 13
     snapshotter.abort(); // CMD-1
     ServerJson::remove(&server_json_path);

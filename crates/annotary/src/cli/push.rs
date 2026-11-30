@@ -1,4 +1,5 @@
-//! `push FILE.md [-m MSG] [--doc ID] [--vault V] [--force] [--strict] [--discard-head-changes] [--discard-answers] [-q]`.
+//! `push FILE.md [-m MSG] [--doc ID] [--vault V] [--force] [--strict] [--discard-head-changes] [--discard-answers] [-q]`;
+//! `push DIR/|PAGE.html [--entry PATH] [--bundle-externals] …` pushes an HTML site (`site.rs`).
 //!
 //! Compute at the edge, then two-phase upload: hash the Markdown, scan it for Assets (manifest
 //! with dimensions and web-safe derivatives — `crate::assets`), check the caps, ask the server
@@ -53,7 +54,8 @@ use super::docref::{DeletedMode, name_of, read_binding, resolve, select_vault, s
 
 #[derive(Args, Debug)]
 pub struct PushArgs {
-    /// The Markdown file (its stem becomes the Document's Name)
+    /// Markdown file (its stem becomes the Document's Name) or an HTML site: its folder or one of
+    /// its .html pages (the folder name becomes the Name)
     pub file: PathBuf,
     /// Version message
     #[arg(short = 'm', long, value_name = "MSG")]
@@ -80,6 +82,12 @@ pub struct PushArgs {
     /// Without it such a push is refused with the rows to put in
     #[arg(long)]
     pub discard_answers: bool,
+    /// Site entry page, relative to its folder (default: index.html, or the page given)
+    #[arg(long, value_name = "PATH")]
+    pub entry: Option<String>,
+    /// Download external files a site loads into _vendor/ so it runs offline
+    #[arg(long)]
+    pub bundle_externals: bool,
 }
 
 pub const FIELDS: FieldSpec = FieldSpec {
@@ -90,6 +98,14 @@ pub const FIELDS: FieldSpec = FieldSpec {
 pub fn run(ctx: &Ctx, a: PushArgs) -> CliResult<()> {
     if ctx.out.json.as_ref() == Some(&JsonMode::ListFields) {
         return ctx.out.json_records(&FIELDS, Vec::new(), true);
+    }
+    // ADR 0003: a folder or an .html page is a site.
+    if super::site::is_site_path(&a.file) {
+        return super::site::push(ctx, &a);
+    }
+    if a.entry.is_some() || a.bundle_externals {
+        return Err(CliError::usage("--entry and --bundle-externals only apply to HTML sites")
+            .hint("push a site folder or one of its .html pages"));
     }
     let name = name_of(&a.file)?;
     let bytes =

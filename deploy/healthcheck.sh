@@ -74,6 +74,23 @@ if [ -n "$public" ] && ! curl -sS --max-time 10 "$public/api/v1/health" 2>/dev/n
   problem warning public "$public/api/v1/health does not answer ok" P3
 fi
 
+# The sandbox content origin (optional): with ANNOTARY_SANDBOX_PORT in the env file, serve also
+# listens on that loopback port for site snapshots (/s/...) and /sandbox/health, and nothing else.
+# The API answering there would put the session's pages on the sandbox's origin.
+sandbox_port=
+[ -r "$env_file" ] && sandbox_port=$(sed -n 's/^ANNOTARY_SANDBOX_PORT=//p' "$env_file" | tail -n 1 | tr -d ' \t"'"'")
+if [ -n "$sandbox_port" ]; then
+  if ! [[ $sandbox_port =~ ^[0-9]+$ ]]; then
+    problem critical sandbox "$env_file has ANNOTARY_SANDBOX_PORT=$sandbox_port, which is not a port" P8
+  else
+    curl -sS --max-time 5 "http://127.0.0.1:$sandbox_port/sandbox/health" 2>/dev/null | grep -q '"ok":true' ||
+      problem warning sandbox "http://127.0.0.1:$sandbox_port/sandbox/health does not answer ok" P8
+    code_api=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$sandbox_port/api/v1/health" 2>/dev/null || true)
+    [ "$code_api" != 200 ] ||
+      problem critical sandbox "the sandbox listener serves the API: http://127.0.0.1:$sandbox_port/api/v1/health answers 200" P8
+  fi
+fi
+
 # Room for the store (Documents, blobs, rendered HTML) on its volume.
 if [ -d "$data" ]; then
   free_kb=$(df -Pk "$data" | awk 'NR==2 {print $4}')

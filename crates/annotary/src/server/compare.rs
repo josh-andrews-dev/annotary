@@ -199,6 +199,8 @@ pub struct Comparison {
     pub diff: Option<Arc<RenderedDiff>>,
     /// The two Versions have the same content (the same Markdown, or one pushed as the other).
     pub same: bool,
+    /// ADR 0003: a site's file-level comparison (`annotary_store::site::diff`).
+    pub site_diff: Option<Value>,
 }
 
 impl Comparison {
@@ -217,7 +219,7 @@ impl Comparison {
             })
         });
         let html = self.diff.as_ref().filter(|d| !d.stats.too_large).map(|d| d.html.as_str());
-        json!({
+        let mut v = json!({
             "id": self.doc.id,
             "vault": self.doc.vault_name,
             "from": self.from,
@@ -226,7 +228,11 @@ impl Comparison {
             "same_content": self.same,
             "html": html,
             "summary": summary,
-        })
+        });
+        if let Some(sd) = &self.site_diff {
+            v["site_diff"] = sd.clone();
+        }
+        v
     }
 }
 
@@ -253,6 +259,12 @@ pub fn compare(st: &AppState, auth: &Auth, id: &str, q: &CompareQuery) -> Result
             .ok_or_else(|| ApiError::not_found(format!("Document {} has no v{n}", doc.id)))
     };
     let (va, vb) = (find(a)?, find(b)?);
+    if doc.kind == annotary_store::DocKind::Site {
+        // ADR 0003: a site compares file by file; there is no Markdown to diff.
+        let same = va.hash == vb.hash || vb.same_as == Some(a) || va.same_as == Some(b);
+        let site_diff = Some(annotary_store::site::diff(&va.manifest, &vb.manifest));
+        return Ok(Comparison { doc, versions, from: a, to: b, diff: None, same, site_diff });
+    }
     let same = va.md_hash == vb.md_hash || vb.same_as == Some(a) || va.same_as == Some(b);
     let diff = if versions.len() < 2 || a == b {
         None
@@ -269,7 +281,29 @@ pub fn compare(st: &AppState, auth: &Auth, id: &str, q: &CompareQuery) -> Result
             Ok(annotary_diff::rendered_diff(&md(va)?, &md(vb)?, &text(&html_a), &text(&html_b)))
         })?)
     };
-    Ok(Comparison { doc, versions, from: a, to: b, diff, same })
+    Ok(Comparison { doc, versions, from: a, to: b, diff, same, site_diff: None })
+}
+
+/// ADR 0003: a site comparison on the page, as the list of files that changed (the side-by-side
+/// page preview is the review workbench's).
+fn site_files_html(d: &Value) -> String {
+    let list = |k: &str, label: &str| -> String {
+        let files: Vec<String> = d[k]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f.as_str())
+            .map(|f| format!("<li><code>{}</code></li>", esc(f)))
+            .collect();
+        if files.is_empty() { String::new() } else { format!("<h3>{label}</h3><ul>{}</ul>", files.concat()) }
+    };
+    format!(
+        "<div class=\"cd-dx-files\" id=\"cd-dxfiles\">{}{}{}<p class=\"cd-dx-note\">{} unchanged</p></div>",
+        list("added", "Added"),
+        list("removed", "Removed"),
+        list("changed", "Changed"),
+        d["unchanged_count"].as_u64().unwrap_or(0)
+    )
 }
 
 fn render_page(
@@ -293,6 +327,9 @@ fn render_page(
 
     // ---- the diff ----
     let (body, summary) = match &c.diff {
+        None if c.site_diff.is_some() && !only_one && a != b => {
+            (site_files_html(c.site_diff.as_ref().expect("site")), String::new())
+        }
         None if only_one => (
             format!("<p class=\"cd-dx-note\" id=\"cd-dxnote\">Nothing to compare: {} has one Version.</p>", esc(name)),
             String::new(),

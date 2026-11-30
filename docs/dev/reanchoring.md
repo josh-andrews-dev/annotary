@@ -13,3 +13,5 @@ index is [README.md](README.md)). Extend them with the code they describe.
 <!-- ---- end ticket 07 ---- -->
 
 <!-- ---- ticket 08 ---- -->
+
+- **HTML Threads** (ADR 0003, [sites.md](sites.md)): `Anchor::new_html` / `record_html` / `is_html` (`Placement.path`, `route`, `selector`, `tag_name`, `text`, `point`, `quote`); a site push never carries placements — `annotary_store::site::apply_on_push` places every HTML Thread with `place_html` (page gone ⇒ orphaned; page Thread anchored while its page exists; unchanged file keeps its status; element id/tag with its text or quote ⇒ anchored; quote alone ⇒ refined; else orphaned; sticky). `position_key` includes the path.

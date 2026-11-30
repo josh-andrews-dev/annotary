@@ -17,7 +17,7 @@ $ annotary -p down pull x --json ?
 md sidecar version name id vault threads assets written answers
 
 $ annotary -p down show x --json ?
-name id vault version by at message action open actions threads questions same_as deleted url
+name id vault version by at message action open actions threads questions same_as deleted url kind pages
 
 $ annotary -p down status x --json ?
 name id version action open_threads mentions_me seq vault deleted
@@ -74,7 +74,7 @@ $ annotary -p down actions x --json ?
 id by at version label intent
 
 $ annotary -p down answer x D1 A --json ?
-key option changed version doc name
+key option changed version doc name note
 
 $ annotary -p down member add x --json ?
 handle name role grants token created id

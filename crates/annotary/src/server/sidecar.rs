@@ -75,6 +75,8 @@ pub fn build(store: &Store, doc: &DocumentView, base_version: u32) -> Result<Sid
         id: doc.id.clone(),
         vault: doc.vault_name.clone(),
         base_version,
+        kind: (doc.kind == annotary_store::DocKind::Site).then(|| "site".to_string()),
+        entry: base.entry_path.clone(),
         members,
         versions: versions.iter().map(version_entry).collect(),
         assets: assets_of(base),
@@ -88,6 +90,7 @@ pub fn build(store: &Store, doc: &DocumentView, base_version: u32) -> Result<Sid
                 option: a.option.clone(),
                 version: a.version,
                 at: time::to_seconds(&a.at),
+                note: a.note.clone(),
             })
             .collect(),
     })

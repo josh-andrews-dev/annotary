@@ -34,14 +34,14 @@ pub struct PurgeOutcome {
 
 const DOC_SELECT: &str = "SELECT d.id, d.vault_id, vl.name, d.created_at, d.created_by, d.deleted_at, d.last_activity_at,
         v.number, v.name, v.hash, v.md_hash, v.by, ms.handle, v.at, v.message, v.manifest, v.placements, v.renderer, v.html_hash,
-        d.actions_available, v.questions
+        d.actions_available, v.questions, d.kind, v.entry_path
      FROM documents d
      JOIN vaults vl ON vl.id = d.vault_id
      JOIN versions v ON v.doc_id = d.id AND v.number = (SELECT MAX(number) FROM versions WHERE doc_id = d.id)
      JOIN memberships ms ON ms.member_id = v.by";
 
 const VERSION_SELECT: &str = "SELECT v.doc_id, v.number, v.name, v.hash, v.md_hash, v.by, ms.handle, v.at, v.message,
-        v.manifest, v.placements, v.renderer, v.html_hash, v.questions
+        v.manifest, v.placements, v.renderer, v.html_hash, v.questions, v.entry_path
      FROM versions v JOIN memberships ms ON ms.member_id = v.by";
 
 /// A nullable JSON column (Questions).
@@ -68,6 +68,7 @@ fn row_to_version(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Vers
         html_hash: r.get(offset + 12)?,
         same_as: None,
         questions: json_col(r.get(offset + 13)?),
+        entry_path: r.get(offset + 14)?,
     })
 }
 
@@ -99,9 +100,11 @@ fn row_to_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentView> {
             html_hash: r.get(18)?,
             same_as: None,
             questions: json_col(r.get(20)?),
+            entry_path: r.get(22)?,
         },
         id,
         actions_available: actions_available.and_then(|a| serde_json::from_str(&a).ok()),
+        kind: DocKind::parse(&r.get::<_, String>(21)?).unwrap_or_default(),
     })
 }
 
@@ -203,8 +206,8 @@ fn insert_version(
     now: &str,
 ) -> Result<()> {
     tx.execute(
-        "INSERT INTO versions(doc_id, number, name, hash, md_hash, by, at, message, manifest, placements, renderer, html_hash, questions)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        "INSERT INTO versions(doc_id, number, name, hash, md_hash, by, at, message, manifest, placements, renderer, html_hash, questions, entry_path)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             doc_id,
             number as i64,
@@ -219,9 +222,45 @@ fn insert_version(
             input.renderer,
             input.html_hash,
             input.questions.as_ref().map(serde_json::to_string).transpose()?,
+            input.entry_path,
         ],
     )?;
     Ok(())
+}
+
+/// ADR 0003: check a commit's kind-specific fields and normalize its manifest. A site carries
+/// its entry and no render; Markdown carries no entry.
+fn check_kind(blobs: &BlobStore, input: &mut PushInput) -> Result<()> {
+    match input.kind {
+        DocKind::Markdown => {
+            if input.entry_path.is_some() {
+                return Err(StoreError::InvalidManifest("a Markdown Document cannot have an entry file".into()));
+            }
+            input.manifest = crate::manifest::validate(blobs, &input.md_hash, &input.manifest)?.manifest;
+        }
+        DocKind::Site => {
+            let entry = input.entry_path.get_or_insert_with(|| crate::site::ENTRY_DEFAULT.to_string()).clone();
+            input.manifest = crate::site::validate(blobs, &input.md_hash, &entry, &input.manifest)?.manifest;
+            input.renderer = None;
+            input.html_hash = None;
+        }
+    }
+    Ok(())
+}
+
+/// A site's Questions from its `annotary.questions.json` (none without one).
+pub(crate) fn site_questions(
+    blobs: &BlobStore,
+    manifest: &serde_json::Value,
+) -> Result<annotary_renderer::questions::Found> {
+    let Some(hash) = crate::site::entry_for(manifest, annotary_renderer::questions::SITE_FILE)
+        .and_then(|e| e.get("hash"))
+        .and_then(|h| h.as_str())
+    else {
+        return Ok(Default::default());
+    };
+    let bytes = blobs.read(hash)?.ok_or_else(|| StoreError::BlobMissing(hash.to_string()))?;
+    Ok(annotary_renderer::questions::find_site(&String::from_utf8_lossy(&bytes)))
 }
 
 impl Store {
@@ -276,14 +315,24 @@ impl Store {
         if !self.blobs.has(&input.md_hash) {
             return Err(StoreError::BlobMissing(input.md_hash.clone()));
         }
-        self.check_render_fields(&mut input)?; // ticket 09
-        input.manifest = crate::manifest::validate(&self.blobs, &input.md_hash, &input.manifest)?.manifest;
+        if input.kind == DocKind::Markdown {
+            self.check_render_fields(&mut input)?; // ticket 09
+        }
+        check_kind(&self.blobs, &mut input)?; // ADR 0003
         let declaration = input.actions_available.as_ref().map(crate::actions::validate_declaration).transpose()?; // ticket 05
         let hash = identity_of(&input.md_hash, &input.manifest);
         if input.questions.is_none() {
             // Questions: an older CLI sent none; the store computes them as the pusher would.
-            let md = self.blobs.read(&input.md_hash)?.ok_or_else(|| StoreError::BlobMissing(input.md_hash.clone()))?;
-            let found = annotary_renderer::questions::find(&String::from_utf8_lossy(&md));
+            let found = match input.kind {
+                DocKind::Site => site_questions(&self.blobs, &input.manifest)?,
+                DocKind::Markdown => {
+                    let md = self
+                        .blobs
+                        .read(&input.md_hash)?
+                        .ok_or_else(|| StoreError::BlobMissing(input.md_hash.clone()))?;
+                    annotary_renderer::questions::find(&String::from_utf8_lossy(&md))
+                }
+            };
             input.questions = Some(annotary_renderer::questions::to_json(&found.questions));
         }
         let id = self.tx(|tx| {
@@ -304,8 +353,8 @@ impl Store {
                 }
             };
             tx.execute(
-                "INSERT INTO documents(id, vault_id, created_at, created_by, last_activity_at) VALUES (?1, ?2, ?3, ?4, ?3)",
-                params![id, vault_id, now, by],
+                "INSERT INTO documents(id, vault_id, created_at, created_by, last_activity_at, kind) VALUES (?1, ?2, ?3, ?4, ?3, ?5)",
+                params![id, vault_id, now, by, input.kind.as_str()],
             )?;
             insert_version(tx, by, &id, 1, &input, &hash, &now)?;
             append_event(
@@ -313,7 +362,7 @@ impl Store {
                 Some(by),
                 "document.created",
                 Some(&id),
-                serde_json::json!({ "vault": vault_name, "name": input.name }),
+                serde_json::json!({ "vault": vault_name, "name": input.name, "kind": input.kind.as_str() }),
             )?;
             append_event(
                 tx,
@@ -340,17 +389,31 @@ impl Store {
         if !self.blobs.has(&input.md_hash) {
             return Err(StoreError::BlobMissing(input.md_hash.clone()));
         }
-        self.check_render_fields(&mut input)?; // ticket 09
-        input.manifest = crate::manifest::validate(&self.blobs, &input.md_hash, &input.manifest)?.manifest;
+        if input.kind == DocKind::Markdown {
+            self.check_render_fields(&mut input)?; // ticket 09
+        }
+        check_kind(&self.blobs, &mut input)?; // ADR 0003
         let declaration = input.actions_available.as_ref().map(crate::actions::validate_declaration).transpose()?; // ticket 05
         let hash = identity_of(&input.md_hash, &input.manifest);
+        let site = input.kind == DocKind::Site;
         let (number, already, head_moved, discarded, reanchored) = self.tx(|tx| {
-            let deleted: Option<Option<String>> =
-                tx.query_row("SELECT deleted_at FROM documents WHERE id = ?1", [doc_id], |r| r.get(0)).optional()?;
-            match deleted {
+            let row: Option<(Option<String>, String)> = tx
+                .query_row("SELECT deleted_at, kind FROM documents WHERE id = ?1", [doc_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            match &row {
                 None => return Err(StoreError::DocumentNotFound(doc_id.to_string())),
-                Some(Some(_)) => return Err(StoreError::DocumentDeleted(doc_id.to_string())),
-                Some(None) => {}
+                Some((Some(_), _)) => return Err(StoreError::DocumentDeleted(doc_id.to_string())),
+                Some((None, kind)) if DocKind::parse(kind).unwrap_or_default() != input.kind => {
+                    let kind = DocKind::parse(kind).unwrap_or_default();
+                    return Err(StoreError::KindMismatch {
+                        doc: doc_id.to_string(),
+                        kind: kind.as_str(),
+                        pushed: input.kind.as_str(),
+                    });
+                }
+                Some(_) => {}
             }
             let head = head_number(tx, doc_id)?;
             let head_moved = match input.base_version {
@@ -405,6 +468,12 @@ impl Store {
                         Some(checked) if checked != head => {
                             return Err(refuse(crate::concurrent::HeadMovedReason::MovedAgain { checked }));
                         }
+                        Some(_) if self.verify_edge() && site => {
+                            let (_, _, base_manifest) = version_content(tx, doc_id, hm.base)?;
+                            if !crate::site::contains_head(&base_manifest, &head_manifest, &input.manifest) {
+                                return Err(refuse(crate::concurrent::HeadMovedReason::Missing));
+                            }
+                        }
                         Some(_) if self.verify_edge() => {
                             let (_, base_md, base_manifest) = version_content(tx, doc_id, hm.base)?;
                             let check = crate::concurrent::check_head_changes(
@@ -430,9 +499,15 @@ impl Store {
             let local_qs = match &input.questions {
                 Some(v) => annotary_renderer::questions::from_json(v)
                     .ok_or_else(|| StoreError::InvalidQuestions("not the shape the CLI sends".into()))?,
+                None if site => site_questions(&self.blobs, &input.manifest)?.questions,
                 None => annotary_renderer::questions::find(&text_n1).questions,
             };
-            let recorded = crate::questions::unrecorded(tx, doc_id, &head_qs, &text_n1, &local_qs)?;
+            let recorded = if site {
+                let texts = crate::questions::decided_texts(tx, doc_id, &head_qs)?;
+                annotary_renderer::questions::check_recorded_site(&head_qs, &local_qs, &texts)
+            } else {
+                crate::questions::unrecorded(tx, doc_id, &head_qs, &text_n1, &local_qs)?
+            };
             if !recorded.missing.is_empty() && !input.discard_answers {
                 return Err(StoreError::AnswersMissing { name: input.name.clone(), missing: recorded.missing });
             }
@@ -458,6 +533,10 @@ impl Store {
             append_event(tx, Some(by), "version.pushed", Some(doc_id), payload)?;
             // ---- ticket 07: re-anchor every Thread from the head onto the new Version, in the
             // same transaction (the Version and its Threads' placements are one fact).
+            if site {
+                let r = crate::site::apply_on_push(tx, &self.blobs, doc_id, number, &head_manifest, &input.manifest)?;
+                return Ok((number, false, head_moved, discarded, Some(r)));
+            }
             let reanchored = crate::anchors::apply_on_push(
                 tx,
                 doc_id,
@@ -650,6 +729,7 @@ impl Store {
             candidates.extend(crate::markup::markup_blob_refs(&tx, Some(id))?);
             tx.execute("DELETE FROM comment_markups WHERE doc_id = ?1", [id])?;
             tx.execute("DELETE FROM answers WHERE doc_id = ?1", [id])?; // Questions
+            tx.execute("DELETE FROM content_sessions WHERE doc_id = ?1", [id])?; // ADR 0003
             tx.execute("DELETE FROM actions WHERE doc_id = ?1", [id])?; // ticket 05
             tx.execute("DELETE FROM thread_events WHERE doc_id = ?1", [id])?; // ticket 04
             tx.execute("DELETE FROM comments WHERE doc_id = ?1", [id])?; // ticket 04

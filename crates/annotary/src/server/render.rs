@@ -68,6 +68,19 @@ fn rerender_document(st: &AppState, member_id: &str, doc: &DocumentView) -> Resu
     Ok((versions.len(), changed))
 }
 
+/// ADR 0003: a site has no Markdown render; its pages are served from the content origin.
+fn refuse_site(doc: &DocumentView) -> Result<(), ApiError> {
+    if doc.kind == annotary_store::DocKind::Site {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "not_markdown",
+            format!("{} is an HTML site and cannot be rendered as Markdown", doc.head.name),
+        )
+        .hint("open its pages through a content session (POST /api/v1/docs/{id}/content-session)"));
+    }
+    Ok(())
+}
+
 fn doc_result(doc: &DocumentView, versions: usize, changed: usize) -> Value {
     json!({ "id": doc.id, "name": doc.head.name, "vault": doc.vault_name, "versions": versions, "changed": changed })
 }
@@ -79,6 +92,7 @@ pub async fn html(
 ) -> Result<Response, ApiError> {
     let doc = load_doc(&st, &id)?;
     auth.require_right(&doc.vault_name, Right::Read)?;
+    refuse_site(&doc)?;
     let v = st.store.version(&doc.id, n)?.ok_or_else(|| ApiError::not_found(format!("Document {id} has no v{n}")))?;
     let (bytes, hash, renderer) = ensure_html(&st, &auth.0.member_id, &v)?;
     let mut resp = bytes.into_response();
@@ -104,6 +118,7 @@ pub async fn rerender_doc(
 ) -> Result<Json<Value>, ApiError> {
     let doc = load_doc(&st, &id)?;
     auth.require_right(&doc.vault_name, Right::Write)?;
+    refuse_site(&doc)?;
     let (versions, changed) = rerender_document(&st, &auth.0.member_id, &doc)?;
     tracing::info!("document {} rerendered by @{}: {versions} versions, {changed} changed", doc.id, auth.0.handle);
     let mut v = doc_result(&doc, versions, changed);
@@ -114,7 +129,8 @@ pub async fn rerender_doc(
 pub async fn rerender_all(State(st): State<AppState>, auth: Auth) -> Result<Json<Value>, ApiError> {
     auth.require_owner("rerender --all")?;
     let filter = DocFilter { deleted: DeletedFilter::Any, ..Default::default() };
-    let (docs, _) = st.store.list_documents(&filter)?;
+    let (mut docs, _) = st.store.list_documents(&filter)?;
+    docs.retain(|d| d.kind == annotary_store::DocKind::Markdown); // ADR 0003: sites have no render
     let mut rows = Vec::with_capacity(docs.len());
     let (mut total_versions, mut total_changed) = (0usize, 0usize);
     for doc in &docs {

@@ -21,8 +21,8 @@ pub const ORPHANED: &str = "orphaned";
 
 impl Placement {
     /// `range` for spans, `line` for assets — the position part of a placement.
-    pub fn position_key(&self) -> (Option<&str>, Option<u32>) {
-        (self.range.as_deref(), self.line)
+    pub fn position_key(&self) -> (Option<&str>, Option<u32>, Option<&str>) {
+        (self.range.as_deref(), self.line, self.path.as_deref())
     }
 
     pub fn is_orphaned(&self) -> bool {
@@ -73,6 +73,23 @@ impl Anchor {
         self.original.hash.is_some()
     }
 
+    /// An HTML Anchor on a site page (ADR 0003): `original {version, path, route?, selector?,
+    /// tag_name?, text?, point?, quote?}` (a page Thread has only `path` / `route`); `current` /
+    /// `history` entries `{version, status, path}`.
+    pub fn new_html(version: u32, original: Placement) -> Anchor {
+        let at = Placement {
+            version,
+            path: original.path.clone(),
+            status: Some(ANCHORED.to_string()),
+            ..Default::default()
+        };
+        Anchor { original: Placement { version, ..original }, current: at.clone(), history: vec![at] }
+    }
+
+    pub fn is_html(&self) -> bool {
+        self.original.path.is_some()
+    }
+
     pub fn is_orphaned(&self) -> bool {
         self.current.is_orphaned()
     }
@@ -88,14 +105,15 @@ impl Anchor {
         let e = &self.history[idx];
         if e.is_orphaned() {
             let last_valid = self.history[..idx].iter().rev().find(|h| !h.is_orphaned());
-            let (range, line) = match last_valid {
-                Some(v) => (v.range.clone(), v.line),
-                None => (self.original.range.clone(), self.original.line),
+            let (range, line, path) = match last_valid {
+                Some(v) => (v.range.clone(), v.line, v.path.clone()),
+                None => (self.original.range.clone(), self.original.line, self.original.path.clone()),
             };
             return Some(Placement {
                 version: e.version.saturating_sub(1).max(self.original.version),
                 range,
                 line,
+                path,
                 status: Some(ORPHANED.to_string()),
                 ..Default::default()
             });
@@ -104,6 +122,7 @@ impl Anchor {
             version: n,
             range: e.range.clone(),
             line: e.line,
+            path: e.path.clone(),
             status: e.status.clone(),
             ..Default::default()
         })
@@ -122,11 +141,28 @@ impl Anchor {
         line: Option<u32>,
         exact: Option<String>,
     ) -> bool {
+        self.record_at(n, status, range, line, exact, None)
+    }
+
+    /// [`Self::record`] for an HTML Anchor: the placement is the site `path` it is on.
+    pub fn record_html(&mut self, n: u32, status: &str, path: Option<String>) -> bool {
+        self.record_at(n, status, None, None, None, path)
+    }
+
+    fn record_at(
+        &mut self,
+        n: u32,
+        status: &str,
+        range: Option<String>,
+        line: Option<u32>,
+        exact: Option<String>,
+        path: Option<String>,
+    ) -> bool {
         let orphaned = status == ORPHANED || self.is_orphaned();
         let entry = if orphaned {
             Placement { version: n, status: Some(ORPHANED.to_string()), ..Default::default() }
         } else {
-            Placement { version: n, range, line, status: Some(status.to_string()), ..Default::default() }
+            Placement { version: n, range, line, path, status: Some(status.to_string()), ..Default::default() }
         };
         let changed = match self.history.last() {
             Some(last) => last.position_key() != entry.position_key() || last.status != entry.status,
@@ -139,6 +175,7 @@ impl Anchor {
                     version: n.saturating_sub(1).max(self.original.version),
                     range: self.current.range.clone(),
                     line: self.current.line,
+                    path: self.current.path.clone(),
                     status: Some(ORPHANED.to_string()),
                     ..Default::default()
                 };
@@ -148,6 +185,7 @@ impl Anchor {
                 version: n,
                 range: entry.range.clone(),
                 line: entry.line,
+                path: entry.path.clone(),
                 status: Some(status.to_string()),
                 exact: if status == REFINED { exact } else { None },
                 ..Default::default()
@@ -176,6 +214,8 @@ impl core::fmt::Display for Placement {
         write!(f, "v{}", self.version)?;
         if let Some(r) = &self.range {
             write!(f, ":{r}")?;
+        } else if let Some(p) = &self.path {
+            write!(f, ":{p}")?;
         } else if let Some(l) = self.line {
             write!(f, ":{l}")?;
         }

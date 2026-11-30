@@ -45,6 +45,12 @@ pub enum ThreadSubject {
     Document,
     /// Ticket 07.
     Asset,
+    /// ADR 0003: an element or text on a site page.
+    #[serde(rename = "html_pin")]
+    HtmlPin,
+    /// ADR 0003: a whole site page.
+    #[serde(rename = "html_page")]
+    HtmlPage,
 }
 
 impl ThreadSubject {
@@ -53,6 +59,8 @@ impl ThreadSubject {
             ThreadSubject::Span => "span",
             ThreadSubject::Document => "document",
             ThreadSubject::Asset => "asset",
+            ThreadSubject::HtmlPin => "html_pin",
+            ThreadSubject::HtmlPage => "html_page",
         }
     }
 
@@ -61,6 +69,8 @@ impl ThreadSubject {
             "span" => Some(ThreadSubject::Span),
             "document" => Some(ThreadSubject::Document),
             "asset" => Some(ThreadSubject::Asset),
+            "html_pin" => Some(ThreadSubject::HtmlPin),
+            "html_page" => Some(ThreadSubject::HtmlPage),
             _ => None,
         }
     }
@@ -271,9 +281,22 @@ pub struct NewThread {
     pub question: Option<String>,
     /// Questions: the labels of a Question asked on this Thread (2 to 6; Options `A`, `B`, …).
     pub options: Option<Vec<String>>,
+    /// ADR 0003: what an `html_pin` / `html_page` Thread is on (`path`, `route`, and for a pin
+    /// `selector`, `tag_name`, `text`, `point`, `quote`), as `anchor.original` will hold it.
+    pub html: Option<Placement>,
 }
 
 impl NewThread {
+    /// An `html_pin` (with a selector, text or quote) or `html_page` Thread on a site page.
+    pub fn html(target: Placement, body: impl Into<String>) -> NewThread {
+        let pin = target.selector.is_some() || target.quote.is_some() || target.text.is_some();
+        NewThread {
+            subject: if pin { ThreadSubject::HtmlPin } else { ThreadSubject::HtmlPage },
+            html: Some(target),
+            ..NewThread::document(body)
+        }
+    }
+
     pub fn span(range: impl Into<String>, body: impl Into<String>) -> NewThread {
         NewThread {
             subject: ThreadSubject::Span,
@@ -285,6 +308,7 @@ impl NewThread {
             markup: None,
             question: None,
             options: None,
+            html: None,
         }
     }
 
@@ -299,6 +323,7 @@ impl NewThread {
             markup: None,
             question: None,
             options: None,
+            html: None,
         }
     }
 
@@ -313,8 +338,57 @@ impl NewThread {
             markup: None,
             question: None,
             options: None,
+            html: None,
         }
     }
+}
+
+/// Check an HTML Thread's target: a site path, the field caps, and for a pin something to find
+/// it by (a selector, text or quote). Answers it trimmed, with only the fields the subject keeps.
+fn check_html_target(subject: ThreadSubject, target: Option<Placement>) -> Result<Placement> {
+    use crate::site::*;
+    let bad = |reason: String| StoreError::Invalid { what: "page Thread", reason };
+    let t = target.ok_or_else(|| bad("requires a page path".into()))?;
+    let path = t.path.as_deref().map(str::trim).unwrap_or("");
+    check_site_path(path).map_err(|why| bad(format!("path {path:?} {why}")))?;
+    let cap = |name: &str, v: &Option<String>, max: usize| -> Result<Option<String>> {
+        match v.as_deref().map(str::trim) {
+            None | Some("") => Ok(None),
+            Some(s) if s.chars().count() > max => Err(bad(format!("{name} is longer than {max} characters"))),
+            Some(s) if s.chars().any(|c| c.is_control() && c != '\n' && c != '\t') => {
+                Err(bad(format!("{name} cannot contain control characters")))
+            }
+            Some(s) => Ok(Some(s.to_string())),
+        }
+    };
+    let route = cap("route", &t.route, ROUTE_MAX)?;
+    let mut out = Placement { path: Some(path.to_string()), route, ..Default::default() };
+    if subject == ThreadSubject::HtmlPage {
+        return Ok(out);
+    }
+    out.selector = cap("selector", &t.selector, SELECTOR_MAX)?;
+    out.tag_name = cap("tag_name", &t.tag_name, TAG_MAX)?.map(|s| s.to_ascii_lowercase());
+    out.text = cap("text", &t.text, PIN_TEXT_MAX)?;
+    if let Some(p) = t.point {
+        if p.x > 1000 || p.y > 1000 {
+            return Err(bad("point must be between 0 and 1000 (permille of the element)".into()));
+        }
+        out.point = Some(p);
+    }
+    if let Some(q) = &t.quote {
+        let exact = cap("quote", &Some(q.exact.clone()), QUOTE_EXACT_MAX)?;
+        if let Some(exact) = exact {
+            out.quote = Some(annotary_sidecar::TextQuote {
+                exact,
+                prefix: cap("quote prefix", &q.prefix, QUOTE_AFFIX_MAX)?,
+                suffix: cap("quote suffix", &q.suffix, QUOTE_AFFIX_MAX)?,
+            });
+        }
+    }
+    if out.selector.is_none() && out.text.is_none() && out.quote.is_none() {
+        return Err(bad("a pin requires a selector, text, or quote".into()));
+    }
+    Ok(out)
 }
 
 /// One row of `mentions`: an open Thread mentioning a Member, with its Document.
@@ -763,7 +837,13 @@ impl Store {
                 Range::parse(input.range.as_deref().unwrap_or(""))
                     .map_err(|e| StoreError::InvalidRange(e.to_string()))?,
             ),
-            ThreadSubject::Document | ThreadSubject::Asset => None,
+            _ => None,
+        };
+        let html = match input.subject {
+            ThreadSubject::HtmlPin | ThreadSubject::HtmlPage => {
+                Some(check_html_target(input.subject, input.html.clone())?)
+            }
+            _ => None,
         };
         let reference = match input.subject {
             ThreadSubject::Asset => Some(
@@ -795,6 +875,43 @@ impl Store {
             {
                 return Err(StoreError::NotHead { expected: v, head });
             }
+            // ---- ADR 0003: a site takes page, pin and Document Threads; Markdown none of those two.
+            let kind: String = tx.query_row("SELECT kind FROM documents WHERE id = ?1", [doc_id], |r| r.get(0))?;
+            let site = kind == "site";
+            let html_subject = matches!(input.subject, ThreadSubject::HtmlPin | ThreadSubject::HtmlPage);
+            if site && matches!(input.subject, ThreadSubject::Span | ThreadSubject::Asset) {
+                return Err(StoreError::Invalid {
+                    what: "Thread",
+                    reason: "sites only support page or pin Threads (--page PATH) and Document Threads".into(),
+                });
+            }
+            if !site && html_subject {
+                return Err(StoreError::Invalid {
+                    what: "Thread",
+                    reason: "page and pin Threads are for HTML sites; this Document is Markdown".into(),
+                });
+            }
+            let html_anchor = match &html {
+                Some(target) => {
+                    let manifest: String = tx.query_row(
+                        "SELECT manifest FROM versions WHERE doc_id = ?1 AND number = ?2",
+                        params![doc_id, head as i64],
+                        |r| r.get(0),
+                    )?;
+                    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap_or_default();
+                    let path = target.path.clone().unwrap_or_default();
+                    if crate::site::entry_for(&manifest, &path).is_none() {
+                        return Err(StoreError::PageNotOnHead {
+                            path,
+                            head,
+                            available: crate::site::pages(&manifest),
+                        });
+                    }
+                    Some(Anchor::new_html(head, target.clone()))
+                }
+                None => None,
+            };
+            // ---- end ADR 0003
             // ---- Questions: the Question's Thread anchors at its place on the head ----
             let mut range = range;
             if let Some(key) = &question {
@@ -864,7 +981,7 @@ impl Store {
                     Some(Anchor::new_asset(head, hash, reference, input.line))
                 }
                 // ---- end ticket 07
-                (None, None) => None,
+                (None, None) => html_anchor,
             };
             check_cap(tx, doc_id, input.body.chars().count(), 0)?;
             let mentions = resolve_mentions(tx, &input.body)?;
@@ -902,6 +1019,9 @@ impl Store {
                 "range": anchor.as_ref().and_then(|a| a.original.range.clone()),
                 "ref": anchor.as_ref().and_then(|a| a.original.reference.clone()),
             });
+            if let Some(p) = anchor.as_ref().and_then(|a| a.original.path.as_ref()) {
+                payload["path"] = serde_json::json!(p); // ADR 0003
+            }
             if input.markup.is_some() {
                 payload["markup"] = serde_json::json!(true);
             }

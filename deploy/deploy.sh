@@ -18,7 +18,8 @@
 #
 # Either way the installer restarts the unit and rolls back to annotary.prev if the new binary does
 # not come up (its header has the steps). ANNOTARY_URL and ANNOTARY_LINK_BASE go to it, and it adds
-# them to the host's root-only /etc/annotary/env if that file lacks them.
+# them to the host's root-only /etc/annotary/env if that file lacks them; so do the optional
+# ANNOTARY_SANDBOX_PORT and ANNOTARY_SANDBOX_URL, and ANNOTARY_SANDBOX_TAILSCALE_SERVICE goes to it too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 host=${SERVER_SSH:?SERVER_SSH is not set (docs/ops-health-check.md, Settings)}
@@ -29,6 +30,9 @@ args=(--url "${ANNOTARY_URL:?ANNOTARY_URL is not set}" --link-base "${ANNOTARY_L
 [ -z "${ANNOTARY_OWNER_HANDLE:-}" ] || args+=(--owner-handle "$ANNOTARY_OWNER_HANDLE")
 [ -z "${ANNOTARY_OWNER_NAME:-}" ] || args+=(--owner-name "$ANNOTARY_OWNER_NAME")
 [ -z "${ANNOTARY_TAILSCALE_SERVICE:-}" ] || args+=(--tailscale-service "$ANNOTARY_TAILSCALE_SERVICE")
+[ -z "${ANNOTARY_SANDBOX_PORT:-}" ] || args+=(--sandbox-port "$ANNOTARY_SANDBOX_PORT")
+[ -z "${ANNOTARY_SANDBOX_URL:-}" ] || args+=(--sandbox-url "$ANNOTARY_SANDBOX_URL")
+[ -z "${ANNOTARY_SANDBOX_TAILSCALE_SERVICE:-}" ] || args+=(--sandbox-tailscale-service "$ANNOTARY_SANDBOX_TAILSCALE_SERVICE")
 remote_args=$(printf ' %q' "${args[@]}")
 
 case "$source" in

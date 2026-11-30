@@ -4,5 +4,5 @@ args = ["-p", "agent", "thread", "new", "th-plan", "-m", "x"]
 status.code = 1
 stdout = ""
 stderr = """
-error: say what the Thread is about: an ANCHOR "L:C-L:C" on head, --document, or --asset REF — e.g. annotary thread new plan "16:0-16:33" -m "…"  ·  annotary thread new plan --document -m "…"  ·  annotary thread new plan --asset img/x.png -m "…"
+error: specify what the Thread is on: ANCHOR "L:C-L:C" on head, --document, --asset REF, or --page PATH on a site — e.g. annotary thread new plan "16:0-16:33" -m "…"  ·  annotary thread new plan --document -m "…"  ·  annotary thread new plan --asset img/x.png -m "…"
 """

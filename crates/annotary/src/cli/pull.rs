@@ -13,6 +13,9 @@
 //! with a note on stderr; the file then differs from the Sidecar's base, a local edit for `push`
 //! (which records them), but not for the next `pull`, which would write the same bytes.
 //! `--as-pushed` writes the exact bytes; an older Version is always exact.
+//!
+//! ADR 0003: a site pulls as the folder `<name>/` with every file and `<name>.annotary` beside it
+//! (`site::pull`; `--assets` is implied), its Answers written into `annotary.questions.json`.
 
 use std::path::{Path, PathBuf};
 
@@ -73,6 +76,10 @@ pub fn run(ctx: &Ctx, a: PullArgs) -> CliResult<()> {
     let head = doc["version"].as_u64().unwrap_or(0) as u32;
     let n = a.version.unwrap_or(head);
     let version = api.get(&format!("/api/v1/docs/{id}/versions/{n}"))?;
+    // ADR 0003: a site is a folder of files (`site.rs`).
+    if version["entry_path"].is_string() {
+        return super::site::pull(ctx, &api, &doc, &version, &a);
+    }
     let name = version["name"].as_str().unwrap_or("").to_string();
     let md_hash = version["md_hash"].as_str().unwrap_or("").to_string();
 

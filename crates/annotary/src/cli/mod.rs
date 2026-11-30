@@ -39,6 +39,7 @@ pub mod rerender;
 pub mod serve;
 pub mod settings; // CMD-23
 pub mod show;
+pub mod site; // ADR 0003: `push DIR/` / `push PAGE.html`, `pull` of a site
 // ---- ticket 14 ----
 pub mod skill;
 // ---- end ticket 14 ----
