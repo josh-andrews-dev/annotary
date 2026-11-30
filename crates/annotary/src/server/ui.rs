@@ -24,6 +24,10 @@ pub const ADMIN_JS: &str = include_str!("ui/admin.js");
 // other Document pages stay as they were).
 pub const QUESTIONS_CSS: &str = include_str!("ui/questions.css");
 pub const QUESTIONS_JS: &str = include_str!("ui/questions.js");
+// ADR 0003: the site review workbench, inlined only into a site's Document and Compare pages
+// (never the list or a Markdown page: the list sits close to its size ceiling).
+pub const SITE_CSS: &str = include_str!("ui/site.css");
+pub const SITE_JS: &str = include_str!("ui/site.js");
 
 /// Escape text for HTML (text content and double-quoted attributes).
 pub fn esc(s: &str) -> String {

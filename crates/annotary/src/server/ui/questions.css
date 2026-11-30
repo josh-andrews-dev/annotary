@@ -1,22 +1,82 @@
-/* Questions (docs/dev/questions.md): only on a Document page whose Version has Questions. A choice
-   is never color alone: the pressed button shows a check and the who-chose text names it. */
+/* Questions (docs/dev/questions.md): only on a Document page whose Version has Questions. The
+   Decision Cards are one component on a Markdown page (the Decisions panel) and a site (its rail's
+   Decisions tab). A choice is never color alone: the chosen row shows a check in its mark, and
+   each state pill says its state in words. */
 /* Page chrome, not the Document's text: never selected or copied with it. */
 .cd-qx{-webkit-user-select:none;user-select:none}
-.cd-qrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0 12px;font-size:13px;color:var(--cd-fg)}
-.cd-qkey{font-family:var(--cd-mono);font-size:12px;font-weight:600;color:var(--cd-muted)}
-.cd-qopt{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--cd-line);background:var(--cd-card);color:var(--cd-fg);border-radius:999px;padding:1px 10px;font-size:13px;min-height:26px;cursor:pointer}
+/* the one quiet pill in a decisions table's Decided cell, and the header's Decisions pill */
+.cd-qpill{display:inline-flex;align-items:center;white-space:nowrap;font:inherit;font-size:12px;font-weight:600;line-height:1.5;border:1px solid var(--cd-line);border-radius:999px;padding:0 9px;cursor:pointer;vertical-align:1px}
+.cd-qpill:hover{text-decoration:underline}
+.cd-qopen{cursor:pointer;font:inherit;font-size:12px}
+.cd-qopen b{font-weight:600}
+.cd-qopen[aria-expanded="true"]{background:var(--cd-sel-bg);color:var(--cd-sel-ink);border-color:var(--cd-info-line)}
+/* the state, in words and a tint */
+.cd-dst-open .cd-dstate,.cd-qpill.cd-dst-open{background:var(--cd-note-bg);color:var(--cd-note-ink);border-color:var(--cd-note-line)}
+.cd-dst-mine .cd-dstate,.cd-qpill.cd-dst-mine{background:var(--cd-info-bg);color:var(--cd-info-ink);border-color:var(--cd-info-line)}
+.cd-dst-done .cd-dstate,.cd-qpill.cd-dst-done{background:var(--cd-pos-bg);color:var(--cd-pos);border-color:transparent}
+/* ---------- the Decisions panel ---------- */
+.cd-dpanel{display:flex;flex-direction:column;background:var(--cd-bg);font-size:13px;line-height:1.45}
+.cd-dpanel[hidden]{display:none}
+.cd-dpanel:focus{outline:none}
+/* a Markdown page: a sheet at the bottom below 850px, the margin column from 850px (over the cards) */
+.cd-docpage:not(.cd-sitepage) .cd-dpanel{position:sticky;bottom:0;z-index:6;max-height:72vh;margin:0 -16px;border-top:1px solid var(--cd-line);border-radius:14px 14px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.14)}
+@container cd (min-width: 850px){
+  .cd-docpage:not(.cd-sitepage) .cd-dpanel{grid-column:2;grid-row:1;align-self:start;top:64px;bottom:auto;max-height:calc(100vh - 76px);margin:16px 0 0;border:1px solid var(--cd-line);border-radius:12px;box-shadow:var(--cd-shadow-pop)}
+}
+.cd-dhd{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--cd-line)}
+.cd-dhd h2{flex:1;margin:0;font-size:13px;font-weight:600}
+.cd-dclose{font-size:18px;line-height:1;padding:2px 8px}
+.cd-sitepage .cd-dhd{display:none}
+.cd-dlist{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px 12px}
+.cd-dfoot{flex:none;position:sticky;bottom:0;display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--cd-line);background:var(--cd-bg)}
+.cd-qsum{flex:1;color:var(--cd-muted)}
+.cd-dacc{background:var(--cd-primary);color:var(--cd-primary-ink);border-color:var(--cd-primary);font-weight:600;min-height:32px}
+.cd-dacc:hover{background:var(--cd-primary-hover)}
+.cd-dacc[hidden]{display:none}
+/* ---------- a Decision Card ---------- */
+.cd-dcard{border:1px solid var(--cd-line);border-radius:12px;background:var(--cd-card);padding:10px;box-shadow:var(--cd-shadow);scroll-margin:12px}
+.cd-dcard.cd-dfocus{box-shadow:0 0 0 2px var(--cd-accent)}
+.cd-dch{display:flex;align-items:flex-start;gap:8px}
+details.cd-dcard>summary{cursor:pointer;list-style:none}
+details.cd-dcard>summary::-webkit-details-marker{display:none}
+details.cd-dcard:not([open]) .cd-dtitle{color:var(--cd-muted)}
+.cd-dkey{flex:none;margin-top:1px;font-family:var(--cd-mono);font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;background:var(--cd-soft);border:1px solid var(--cd-line)}
+.cd-dtitle{flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.cd-dstate{flex:none;font-size:12px;font-weight:600;border:1px solid transparent;border-radius:999px;padding:0 9px;white-space:nowrap}
+.cd-dmeta{margin:4px 0 0}
+.cd-dpage{border:0;background:none;padding:0;font:inherit;font-size:12px;color:var(--cd-accent);cursor:pointer}
+.cd-dpage:hover{text-decoration:underline}
+.cd-dopts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.cd-dopt{display:flex;align-items:flex-start;gap:10px;width:100%;min-height:44px;text-align:left;border:1px solid var(--cd-line);border-radius:10px;background:var(--cd-card);color:var(--cd-fg);font:inherit;font-size:13px;padding:9px 10px;cursor:pointer}
+.cd-dopt:hover:not(:disabled){background:var(--cd-soft)}
+.cd-dopt[aria-pressed="true"]{border-color:var(--cd-accent);background:var(--cd-sel-bg);box-shadow:0 0 0 1px var(--cd-accent)}
+.cd-dopt:disabled{cursor:default}
+.cd-dopt:disabled:not([aria-pressed="true"]){opacity:.75}
+.cd-dmark,.cd-qmark{flex:none;width:18px;height:18px;margin-top:1px;box-sizing:border-box;border:2px solid var(--cd-muted);border-radius:50%;display:grid;place-items:center}
+.cd-dopt[aria-pressed="true"] .cd-dmark,.cd-qopt[aria-pressed="true"] .cd-qmark{border-color:var(--cd-accent);background:var(--cd-accent)}
+.cd-dopt[aria-pressed="true"] .cd-dmark::after,.cd-qopt[aria-pressed="true"] .cd-qmark::after{content:"";width:4px;height:8px;border:solid var(--cd-accent-ink);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.cd-dtext{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+.cd-dok{font-family:var(--cd-mono);font-size:12px;font-weight:700;color:var(--cd-muted)}
+.cd-dlab b{font-weight:600}
+.cd-drec{display:inline-block;margin-left:6px;padding:0 5px;border-radius:4px;background:var(--cd-pos-bg);color:var(--cd-pos);font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;vertical-align:1px}
+.cd-ddesc{color:var(--cd-muted);font-size:12px}
+.cd-dvote{flex:none;max-width:40%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:3px}
+.cd-dv{border-radius:999px;padding:0 6px;background:var(--cd-sel-bg);color:var(--cd-sel-ink);font-size:11px;font-weight:600}
+.cd-dnote{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.cd-dnote[hidden],.cd-dnotes[hidden]{display:none}
+.cd-dnote-in{box-sizing:border-box;width:100%;min-height:56px;resize:vertical;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--cd-line);border-radius:8px;background:var(--cd-field);color:var(--cd-fg)}
+.cd-dnote-acts{display:flex;align-items:center;gap:10px}
+.cd-dnotes{list-style:none;margin:8px 0 0;padding:0;font-size:12px}
+.cd-dnotes li{margin:3px 0;padding:3px 8px;border-left:2px solid var(--cd-line);overflow-wrap:anywhere}
+.cd-dacts{margin-top:8px;text-align:right}
+.cd-ddiscuss{font-size:12px}
+/* ---------- a Question asked on a Thread: its card leads with the labels ---------- */
+.cd-qans{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;font-size:12px}
+.cd-qbtns{flex-basis:100%;display:flex;flex-direction:column;gap:4px}
+.cd-qopt{display:flex;align-items:center;gap:8px;min-height:36px;text-align:left;border:1px solid var(--cd-line);border-radius:8px;background:var(--cd-card);color:var(--cd-fg);font:inherit;font-size:13px;padding:5px 10px;cursor:pointer}
 .cd-qopt:hover:not(:disabled){background:var(--cd-soft)}
-.cd-qopt[aria-pressed="true"]{background:var(--cd-primary);color:var(--cd-primary-ink);border-color:var(--cd-primary)}
-.cd-qopt:disabled{cursor:default;opacity:.7}
-.cd-qmark{display:none}
-.cd-qopt[aria-pressed="true"] .cd-qmark{display:inline}
-.cd-qrec{font-size:10px;text-transform:uppercase;letter-spacing:.04em;margin-left:3px;opacity:.75}
+.cd-qopt[aria-pressed="true"]{border-color:var(--cd-accent);background:var(--cd-sel-bg);font-weight:600}
+.cd-qopt:disabled{cursor:default;opacity:.75}
+.cd-qmark{width:16px;height:16px;margin-top:0}
+.cd-qkey{font-family:var(--cd-mono);font-size:12px;font-weight:600;color:var(--cd-muted)}
 .cd-qwho{color:var(--cd-muted);font-size:12px}
-.cd-qdone{color:var(--cd-muted)}
-.cd-qradio{margin:0 6px 0 0;vertical-align:-2px;accent-color:var(--cd-primary)}
-/* The Answers in a Decided cell are not the Version's text: dashed and in the muted ink. */
-.cd-qcell{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;border:1px dashed var(--cd-line);border-radius:6px;padding:2px 6px;font-style:italic}
-.cd-qcell .cd-qopt{font-style:normal;min-height:22px;padding:0 8px;font-size:12px}
-.cd-qbtns{display:inline-flex;flex-wrap:wrap;gap:4px}
-.cd-qans{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 6px;font-size:12px}
-.cd-qsum{color:var(--cd-muted)}

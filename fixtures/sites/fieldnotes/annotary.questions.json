@@ -1,0 +1,35 @@
+{
+  "questions": [
+    {
+      "key": "D1",
+      "title": "Hero proof section",
+      "page": "index.html#proof",
+      "options": [
+        { "id": "A", "label": "Interactive live demo", "desc": "Embedded sandboxed preview on load" },
+        { "id": "B", "label": "45-second silent video loop", "desc": "Lighter page weight, no controls" }
+      ],
+      "recommended": "A"
+    },
+    {
+      "key": "D2",
+      "title": "Default billing toggle",
+      "page": "pricing.html#billing",
+      "options": [
+        { "id": "A", "label": "Annual pre-selected (20% off)", "desc": "Shows $19/mo first; the usual lift for subscriptions" },
+        { "id": "B", "label": "Monthly pre-selected", "desc": "Shows $24/mo first; lower sticker shock" },
+        { "id": "C", "label": "Show both prices inline", "desc": "No toggle widget needed" }
+      ],
+      "recommended": "A"
+    },
+    {
+      "key": "D3",
+      "title": "Team seat pricing floor",
+      "page": "pricing.html#team",
+      "options": [
+        { "id": "A", "label": "Start at 3 seats ($57/mo)", "desc": "Matches the current product tier" },
+        { "id": "B", "label": "Single-seat team plan ($24/mo)", "desc": "Easy solo upgrade, higher churn" }
+      ],
+      "recommended": "A"
+    }
+  ]
+}

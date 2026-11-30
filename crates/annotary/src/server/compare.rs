@@ -306,6 +306,66 @@ fn site_files_html(d: &Value) -> String {
     )
 }
 
+/// ADR 0003: one page of both Versions side by side, each in its own sandboxed frame on its own
+/// content session, with a picker over every page either has (`ui/site.js` switches both). It
+/// opens on the first page that changed, else the newer Version's entry.
+fn site_sides(
+    st: &AppState,
+    auth: &Auth,
+    doc: &annotary_store::DocumentView,
+    va: &VersionView,
+    vb: &VersionView,
+    d: &Value,
+) -> Result<String, ApiError> {
+    let statuses: Vec<(String, String)> = d["pages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["path"].as_str()?.to_string(), p["status"].as_str().unwrap_or("").to_string())))
+        .collect();
+    let entry = vb.entry_path.clone().unwrap_or_else(|| annotary_store::site::ENTRY_DEFAULT.into());
+    let first = statuses
+        .iter()
+        .find(|(_, s)| s != "unchanged")
+        .map(|(p, _)| p.clone())
+        .unwrap_or_else(|| entry.clone());
+    let options: String = statuses
+        .iter()
+        .map(|(p, s)| {
+            let note = if s == "unchanged" { String::new() } else { format!(" ({s})") };
+            format!(
+                "<option value=\"{}\"{}>{}{note}</option>",
+                esc(p),
+                if *p == first { " selected" } else { "" },
+                esc(p)
+            )
+        })
+        .collect();
+    let side = |v: &VersionView| -> Result<String, ApiError> {
+        let s = super::sandbox::open_session(st, auth, doc, Some(v.number))?;
+        let base = s["base_url"].as_str().unwrap_or("").to_string();
+        let pages = annotary_store::site::pages(&v.manifest);
+        let has = pages.contains(&first);
+        let src = if has { format!("{base}{}?review=1", super::sandbox::pct_path(&first)) } else { "about:blank".into() };
+        let frame = super::view::site_frame(&src, &format!("{} v{}", v.name, v.number), &format!("cd-dxframe-{}", v.number));
+        Ok(format!(
+            "<section class=\"cd-dxside\" data-base=\"{}\" data-pages=\"{}\"><h3>v{}</h3>{}<p class=\"cd-dxgone\"{}>This page is not in v{}.</p></section>",
+            esc(&base),
+            esc(&serde_json::to_string(&pages).unwrap_or_default()),
+            v.number,
+            if has { frame } else { frame.replace("></iframe>", " hidden></iframe>") },
+            if has { " hidden" } else { "" },
+            v.number
+        ))
+    };
+    Ok(format!(
+        "<div class=\"cd-dxpagebar\"><label for=\"cd-dxpage\">Page</label><select id=\"cd-dxpage\">{options}</select></div>\
+         <div class=\"cd-dxsite\" id=\"cd-dxsite\">{}{}</div>",
+        side(va)?,
+        side(vb)?
+    ))
+}
+
 fn render_page(
     st: &AppState,
     auth: &Auth,
@@ -328,7 +388,8 @@ fn render_page(
     // ---- the diff ----
     let (body, summary) = match &c.diff {
         None if c.site_diff.is_some() && !only_one && a != b => {
-            (site_files_html(c.site_diff.as_ref().expect("site")), String::new())
+            let d = c.site_diff.as_ref().expect("site");
+            (format!("{}{}", site_files_html(d), site_sides(st, auth, doc, va, vb, d)?), String::new())
         }
         None if only_one => (
             format!("<p class=\"cd-dx-note\" id=\"cd-dxnote\">Nothing to compare: {} has one Version.</p>", esc(name)),
@@ -424,6 +485,10 @@ fn render_page(
         esc(&doc.id),
     );
     let title = if only_one { format!("{name} — annotary") } else { format!("{name} v{a} → v{b} — annotary") };
+    // ADR 0003: a site's side-by-side pages need the workbench's styles and script.
+    if c.site_diff.is_some() {
+        return Ok(ui::page_for_ex(&prefs, &title, &page, ui::SITE_CSS, ui::SITE_JS));
+    }
     Ok(ui::page_for(&prefs, &title, &page))
 }
 

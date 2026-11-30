@@ -860,10 +860,13 @@ impl Store {
         let markup = input.markup.as_deref().map(|id| self.check_markup(id)).transpose()?;
         // ---- Questions ----
         let options = input.options.as_deref().map(crate::questions::check_labels).transpose()?;
-        if input.question.is_some() && (input.subject != ThreadSubject::Span || options.is_some()) {
+        // A site's Question's Thread is a page or pin Thread (a site has no spans).
+        let question_subject =
+            matches!(input.subject, ThreadSubject::Span | ThreadSubject::HtmlPage | ThreadSubject::HtmlPin);
+        if input.question.is_some() && (!question_subject || options.is_some()) {
             return Err(StoreError::Invalid {
                 what: "question",
-                reason: "a Question's Thread is a span Thread and asks nothing itself".into(),
+                reason: "a Question's Thread is a span, page or pin Thread and asks nothing itself".into(),
             });
         }
         let question = input.question.as_deref().map(str::trim).map(str::to_string);
@@ -928,7 +931,8 @@ impl Store {
                 if let Some(n) = taken {
                     return Err(StoreError::QuestionThreadExists { key: key.clone(), thread: thread_id(n as u32) });
                 }
-                if range.is_none() {
+                // A site has no source lines: its Question's Thread is the page or pin it was given.
+                if range.is_none() && !site {
                     let md = self.blobs.read(&md_hash)?.ok_or_else(|| StoreError::BlobMissing(md_hash.clone()))?;
                     let text = String::from_utf8_lossy(&md);
                     let (a, b) = found.place.as_ref().map(|p| (p.a, p.b)).unwrap_or((found.row, found.row));

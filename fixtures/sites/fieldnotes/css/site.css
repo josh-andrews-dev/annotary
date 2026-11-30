@@ -1,0 +1,20 @@
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1c1c1e;background:#fff}
+header{display:flex;align-items:center;justify-content:space-between;padding:16px 28px;border-bottom:1px solid #e5e7eb}
+header b{font-size:17px}
+nav a{margin-left:20px;color:#374151;text-decoration:none}
+nav a[aria-current]{color:#1d4ed8;font-weight:600;border-bottom:2px solid #1d4ed8}
+main{max-width:960px;margin:0 auto;padding:36px 28px}
+h1{font-size:32px;letter-spacing:-.02em;margin:0 0 8px;text-align:center}
+.lead{text-align:center;color:#4b5563;margin:0 0 28px}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.plan{border:1px solid #e5e7eb;border-radius:14px;padding:20px}
+.plan.pop{border:2px solid #1d4ed8}
+.price{font-size:30px;font-weight:800}
+.btn{display:block;text-align:center;padding:10px;border-radius:8px;border:1px solid #d1d5db;color:#111;text-decoration:none;margin-top:14px}
+.btn.primary{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+.toggle{display:flex;justify-content:center;gap:6px;margin:0 0 24px}
+.toggle button{border:1px solid #d1d5db;background:#f9fafb;border-radius:999px;padding:4px 14px}
+.toggle button[aria-pressed="true"]{background:#fff;font-weight:700}
+footer{border-top:1px solid #e5e7eb;padding:16px 28px;color:#6b7280;font-size:13px;display:flex;justify-content:space-between}
+dt{font-weight:700;margin-top:16px}
