@@ -127,7 +127,7 @@ fn a_sites_page_is_the_workbench_in_its_first_paint() {
     assert_eq!(s, 201);
     let old = page(&ts, &format!("/d/{id}/v/1"));
     let om = markup(&old);
-    assert!(om.contains("aria-keyshortcuts=\"C\" disabled title=\"Comment on the head Version\">Comment</button>"), "{om}");
+    assert!(om.contains("aria-keyshortcuts=\"C\" disabled title=\"Switch to the latest Version to comment\">Comment</button>"), "{om}");
     assert!(!om.contains("id=\"cd-addpage\""));
 }
 
@@ -170,7 +170,7 @@ fn compare_shows_a_page_of_both_versions_side_by_side() {
     // Two frames, each on its own session; v1 has no faq.html, so it says so.
     let sides: Vec<&str> = m.split("<section class=\"cd-dxside\"").skip(1).collect();
     assert_eq!(sides.len(), 2, "{m}");
-    assert!(sides[0].contains("<h3>v1</h3>") && sides[0].contains(" hidden></iframe>") && sides[0].contains("<p class=\"cd-dxgone\">This page is not in v1.</p>"), "{}", sides[0]);
+    assert!(sides[0].contains("<h3>v1</h3>") && sides[0].contains(" hidden></iframe>") && sides[0].contains("<p class=\"cd-dxgone\">This page isn't in v1.</p>"), "{}", sides[0]);
     assert!(sides[1].contains("<h3>v2</h3>") && sides[1].contains("/faq.html?review=1\"") && sides[1].contains("class=\"cd-dxgone\" hidden>"), "{}", sides[1]);
     let base = |s: &str| s.split("data-base=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
     assert_ne!(base(sides[0]), base(sides[1]), "one content session per Version");

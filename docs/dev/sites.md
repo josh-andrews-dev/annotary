@@ -71,6 +71,40 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   (`is_site_page`: no scheme, query or `_annotary/`), checked again when stored JSON is read.
 - **Shutdown:** `run_with` raises the shutdown flag whenever the main listener ends and gives the
   sandbox listener what is left of `DRAIN_MAX` since the signal, then aborts it.
-- **The page:** `/d/{id}` of a site shows `site_frame`: a fresh session's `review_entry_url` in
-  `<iframe sandbox="allow-scripts allow-forms">`. Compare lists added, removed and changed files.
-  The list page is unchanged. The review workbench is a later change.
+- **The workbench** (D5 A; `view.rs::site_workbench`, `ui/site.css`, `ui/site.js`, inlined only on
+  a site's Document and Compare pages, never on `/` or a Markdown page): `/d/{id}` and `/d/{id}/v/{n}`
+  keep the Document header, then the site bar (`#cd-pgbtn` / `#cd-pgmenu`, the pages of
+  `site::pages`; `[data-mode]` Interact | Comment, Interact first; `[data-width]` Desktop | Phone;
+  `#cd-qopen`; `#cd-railbtn`), the stage with `site_frame` (`#cd-site-frame`: a fresh session's
+  `review_entry_url`, `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`), and
+  the rail `#cd-wbrail`: tabs `#cd-tab-threads` / `#cd-tab-dec`, `[data-scope]` This page | All
+  pages, `#cd-addpage` / `#cd-addsite` (head, live, `comment`), and the cards in `#cd-doc` (one
+  `.cd-strip-doc` and the orphaned strip, so `app.js` keeps them live as on a Markdown page; a page or
+  pin card carries `data-page`). `#cd-data.site` is `{pages, entry, base_url, expires_at}`; an HTML
+  Thread's item adds `page` and, for a pin, `route`, `selector`, `pq` (the quote's exact text).
+  `.cd-app` wears `cd-sitepage`; `site.css` overrides the margin layout for the rail (strips static,
+  no tie) and makes the rail a sheet below 900 px.
+- **`site.js`** (one IIFE: it shares a module script with `questions.js`): accepts only
+  `ev.source === frame.contentWindow` with `v: 1`; on `cd-site-ready` / `page-change` it sets the
+  page (Page Switcher, `#cd-route`, the filter), re-sends the mode and `cd-site-show-pins` (the
+  page's open, placed `html_pin`s: `{id, selector, quote: {exact}, label}`), and a pending
+  `cd-site-scroll-to`; `cd-site-pin` / `cd-site-selection` in Comment mode open
+  `cd.openComposer({kind: 'site', label, json})` (`app.js` posts `json` with the body and the head);
+  `cd-site-blocked` is a toast. A card click on another page loads it (`?review=1`, the pin's
+  route) and scrolls when it is ready. A MutationObserver on `#cd-doc` re-filters and re-sends the
+  pins after every card change (live events included). Keys on `window` in capture, before
+  `app.js`: `i` / `c`, `]` (the rail; `app.js` reads `]` as newer Version elsewhere), `esc` leaves
+  Comment mode. The session is renewed 90 s before `expires_at` (13 minutes when the clock
+  disagrees), and the frame reopens its page on the new `base_url`; a page switch within two
+  minutes of it renews first. `window.cdSite.tab()` is how `questions.js` opens the Decisions tab.
+- **Compare** (`compare.rs::site_sides`): the files that changed, then `#cd-dxpage` over every page
+  of either Version (opening on the first that changed, else the entry) and one `.cd-dxside` per
+  Version, each a `site_frame` on its own content session (`data-base`, `data-pages`); a page a
+  Version lacks shows `.cd-dxgone`. `site.js` switches both frames. The list marks a site's row
+  `Site · N pages` with `.cd-chip` (no new styles on `/`).
+- **A Question's Thread on a site** is a page Thread on the Question's page (its `page` without the
+  `#…`, else the entry): `POST …/threads {subject: html_page, path, question}`; `Store::new_thread`
+  takes `question` on a span, page or pin Thread and computes a range only for Markdown.
+- **Tests:** `tests/sites_api.rs`, `tests/web_sites.rs` (S53-01, S53-07…09, S54-04),
+  `tests/cli_sites.rs`, `tests/web/sites.spec.ts` (S53-02…07, S54-04; the fixture site is
+  `fixtures/sites/fieldnotes/`), `verify/scenarios/site-workbench.spec.ts`.

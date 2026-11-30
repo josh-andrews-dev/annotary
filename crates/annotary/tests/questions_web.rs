@@ -82,7 +82,7 @@ fn the_table_keeps_its_prose_and_the_cards_are_in_the_first_paint() {
     assert!(panel.contains("data-o=\"B\" aria-pressed=\"true\">"), "{panel}");
     assert!(panel.contains("<span class=\"cd-dvote\"><span class=\"cd-dv\">@rowan</span></span>"), "{panel}");
     assert!(panel.contains("class=\"cd-dopt cd-dother\" data-o=\"other\""), "{panel}");
-    assert!(panel.contains("Discuss in thread \u{2192}</button>"), "{panel}");
+    assert!(panel.contains("Discuss in Thread \u{2192}</button>"), "{panel}");
     // D2 is decided: a closed card that says so, its rows disabled.
     assert!(panel.contains("<details class=\"cd-dcard cd-ddone cd-dst-done\" data-q=\"D2\""), "{panel}");
     assert!(panel.contains("<span class=\"cd-dstate\">Decided: done: B</span></summary>"), "{panel}");

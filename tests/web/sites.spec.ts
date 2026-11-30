@@ -257,7 +257,7 @@ test('Compare shows one page of both Versions side by side', async ({ page }) =>
   await expect(sides).toHaveCount(2);
   // It opens on the first page that changed: v1 has none.
   await expect(page.locator('#cd-dxpage')).toHaveValue('changelog.html');
-  await expect(sides.nth(0).locator('.cd-dxgone')).toHaveText('This page is not in v1.');
+  await expect(sides.nth(0).locator('.cd-dxgone')).toHaveText("This page isn't in v1.");
   await page.locator('#cd-dxpage').selectOption('pricing.html');
   await expect(sides.nth(0).locator('.cd-dxgone')).toBeHidden();
   const price = (n: number) => page.frameLocator(`.cd-dxside >> nth=${n} >> iframe`).locator('#pro .price');
@@ -285,7 +285,7 @@ test('a site\'s Decisions tab: the same cards, a page chip that opens the page, 
   await expect(page.locator('#cd-tabn-d')).toHaveText('1/3');
   await expect(page.locator('#cd-qopen')).toHaveText('Decisions 1/3');
   await expect.poll(() => cli(harness().owner, ['show', site.id]).split('\n').find((l) => l.startsWith('questions:'))).toBe('questions: D1=- D2=B D3=-');
-  // Discuss in thread: a page Thread on the Question's page, carrying its key.
+  // Discuss in Thread: a page Thread on the Question's page, carrying its key.
   await d2.locator('.cd-ddiscuss').click();
   await expect(page.locator('#cd-tab-threads')).toHaveAttribute('aria-selected', 'true');
   const composer = page.locator('#cd-doc .cd-composer');

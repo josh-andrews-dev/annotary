@@ -206,7 +206,7 @@ function init(cd, E) {
     ta.focus();
   }
 
-  /* ---------- Discuss in thread: the Question's Thread, opened only when asked ---------- */
+  /* ---------- Discuss in Thread: the Question's Thread, opened only when asked ---------- */
   function discuss(key) {
     var q = Q[key];
     if (locked || D.version !== D.head) { cd.toast('A newer Version was pushed — go to head to answer it.'); return; }

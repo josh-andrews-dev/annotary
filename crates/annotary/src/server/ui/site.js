@@ -93,7 +93,7 @@
       if (renewing) return renewing;
       renewing = cd.api('POST', '/api/v1/docs/' + encodeURIComponent(D.id) + '/content-session', { version: D.version }).then(function (r) {
         renewing = null;
-        if (!r.ok || !r.json || !r.json.base_url) { cd.toast('Could not renew the site preview: ' + (r.error || 'try reloading the page')); return false; }
+        if (!r.ok || !r.json || !r.json.base_url) { cd.toast('Couldn\'t refresh the site preview: ' + (r.error || 'try reloading the page')); return false; }
         base = r.json.base_url;
         schedule(r.json.expires_at);
         return true;
@@ -103,7 +103,7 @@
     schedule(S.expires_at);
 
     function go(path, r) {
-      if (S.pages.indexOf(path) < 0) { cd.toast(path + ' is not a page of this Version.'); return; }
+      if (S.pages.indexOf(path) < 0) { cd.toast(path + ' isn\'t a page in this Version.'); return; }
       ready = false;
       setPage(path, r || '');
       if (Date.now() > renewAt - 2 * MIN) renew().then(function () { frame.src = hrefOf(path, r); });
@@ -153,7 +153,7 @@
       all('.cd-pgitem', pgMenu).forEach(function (b) {
         var p = b.getAttribute('data-page'), parts = [];
         if (byPage[p]) parts.push(byPage[p] + ' open');
-        if (dec[p]) parts.push(dec[p] + (dec[p] === 1 ? ' decision' : ' decisions'));
+        if (dec[p]) parts.push(dec[p] + (dec[p] === 1 ? ' Decision' : ' Decisions'));
         b.querySelector('.cd-pgc').textContent = parts.join(' · ');
       });
     }

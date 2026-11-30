@@ -243,7 +243,7 @@ fn decision_card(s: &Shown, cx: &Ctx) -> String {
     let open = cx.can_answer;
     let note = if open {
         format!(
-            "<div class=\"cd-dnote\" hidden><textarea class=\"cd-dnote-in\" maxlength=\"2000\" rows=\"2\" aria-label=\"Note for {key}: Other\u{2026}\" placeholder=\"What would you choose instead?\">{}</textarea>\
+            "<div class=\"cd-dnote\" hidden><textarea class=\"cd-dnote-in\" maxlength=\"2000\" rows=\"2\" aria-label=\"Note for {key} (Other)\" placeholder=\"What would you choose instead?\">{}</textarea>\
              <div class=\"cd-dnote-acts\"><button type=\"button\" class=\"cd-btn cd-sm cd-dsave\">Save</button><button type=\"button\" class=\"cd-link cd-dcancel\">Cancel</button></div></div>",
             esc(my_note(s, cx.me).unwrap_or(""))
         )
@@ -251,7 +251,7 @@ fn decision_card(s: &Shown, cx: &Ctx) -> String {
         String::new()
     };
     let discuss = if open {
-        "<div class=\"cd-dacts\"><button type=\"button\" class=\"cd-link cd-ddiscuss\">Discuss in thread \u{2192}</button></div>"
+        "<div class=\"cd-dacts\"><button type=\"button\" class=\"cd-link cd-ddiscuss\">Discuss in Thread \u{2192}</button></div>"
     } else {
         ""
     };

@@ -349,7 +349,7 @@ fn site_sides(
         let src = if has { format!("{base}{}?review=1", super::sandbox::pct_path(&first)) } else { "about:blank".into() };
         let frame = super::view::site_frame(&src, &format!("{} v{}", v.name, v.number), &format!("cd-dxframe-{}", v.number));
         Ok(format!(
-            "<section class=\"cd-dxside\" data-base=\"{}\" data-pages=\"{}\"><h3>v{}</h3>{}<p class=\"cd-dxgone\"{}>This page is not in v{}.</p></section>",
+            "<section class=\"cd-dxside\" data-base=\"{}\" data-pages=\"{}\"><h3>v{}</h3>{}<p class=\"cd-dxgone\"{}>This page isn't in v{}.</p></section>",
             esc(&base),
             esc(&serde_json::to_string(&pages).unwrap_or_default()),
             v.number,

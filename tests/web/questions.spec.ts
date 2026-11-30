@@ -1,6 +1,6 @@
 // Questions in a browser: the table's quiet pills and the Decision Cards the server drew in the
 // first paint, answered with a click or the keyboard (optimistic, rolled back on failure), the live
-// feed updating another viewer, Accept recommended, Other… with its note, Discuss in thread, a
+// feed updating another viewer, Accept recommended, Other… with its note, Discuss in Thread, a
 // mid-review Question's card, and the read-only, narrow and dark states. The embed path is in
 // `embed.spec.ts`, a site's Decisions tab in `sites.spec.ts`; the server side in
 // `crates/annotary/tests/questions_web.rs`.
@@ -136,7 +136,7 @@ test('a newer Version pushed while the page is open closes its controls; an answ
 });
 
 // spec: S50-09, S54-03
-test('Other… keeps a note in the card for every viewer; Discuss in thread opens the Thread only when asked', async ({ page, browser }) => {
+test('Other… keeps a note in the card for every viewer; Discuss in Thread opens the Thread only when asked', async ({ page, browser }) => {
   const { id } = seedDoc('q-other', MD);
   const other = await browser.newPage();
   await other.setExtraHTTPHeaders({ Authorization: 'Bearer ' + harness().agent });
@@ -168,7 +168,7 @@ test('Other… keeps a note in the card for every viewer; Discuss in thread open
   await note.fill('A managed service, after all.');
   await page.keyboard.press('Control+Enter');
   await expect(card(page, 'D1').locator('.cd-dnotes li')).toHaveText('@rowan A managed service, after all.');
-  // Discuss in thread: the Question's first Comment, at its place.
+  // Discuss in Thread: the Question's first Comment, at its place.
   await expect(page.locator('.cd-thread')).toHaveCount(0);
   await card(page, 'D1').locator('.cd-ddiscuss').click();
   await expect(page.locator('#cd-dpanel')).toBeHidden();

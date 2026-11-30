@@ -309,7 +309,7 @@ fn site_workbench(b: &Bench) -> String {
             )
         })
         .collect();
-    let dis = if b.can_pin { "" } else { " disabled title=\"Comment on the head Version\"" };
+    let dis = if b.can_pin { "" } else { " disabled title=\"Switch to the latest Version to comment\"" };
     let add = if b.can_pin {
         "<div class=\"cd-wbadd\"><button type=\"button\" class=\"cd-btn cd-sm\" id=\"cd-addpage\">+ Comment on page</button><button type=\"button\" class=\"cd-btn cd-sm\" id=\"cd-addsite\">+ Comment on site</button></div>"
     } else {
@@ -779,7 +779,7 @@ fn help_html(send_key: &str, site: bool) -> String {
     }
     h.replace(
         "<tr class=\"cd-k1\"><td><kbd>c</kbd></td><td>comment on the selection (head only)</td></tr>",
-        "<tr class=\"cd-k1\"><td><kbd>i</kbd> <kbd>c</kbd></td><td>Interact / Comment on the site (head only)</td></tr>",
+        "<tr class=\"cd-k1\"><td><kbd>i</kbd> <kbd>c</kbd></td><td>Interact / Comment on the site (latest Version only)</td></tr>",
     )
     .replace(
         "<tr class=\"cd-k1\"><td><kbd>[</kbd> <kbd>]</kbd></td><td>older / newer Version</td></tr>",

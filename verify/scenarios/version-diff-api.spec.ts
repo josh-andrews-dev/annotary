@@ -5,7 +5,7 @@
 // and its change points run 1…changes. A Member without the Vault's read right gets what reading a
 // Version gets; an unknown Version is 404 `not_found`.
 import { test } from '@playwright/test';
-import { URL, cliJson, documents, expect } from '../lib';
+import { URL, cli, cliJson, documents, expect } from '../lib';
 
 interface V { number: number }
 interface Summary { lines_added: number; lines_removed: number; changes: number; too_large: boolean }
@@ -16,7 +16,9 @@ test('the API answers the diff page\'s pair, fragment and numbers for every real
   const owner = cliJson<{ token: string }>(['token', 'mint', '--name', 'verify-diff-api']).token;
   const get = (route: string, token: string, accept = 'application/json') =>
     fetch(URL + route, { headers: { Authorization: 'Bearer ' + token, Accept: accept } });
+  // A site compares file by file and page by page (`site-workbench.spec.ts`), not as rendered Markdown.
   const multi = documents()
+    .filter((d) => JSON.parse(cli(['show', d.id, '--json', 'kind'])).kind !== 'site')
     .map((d) => ({ ...d, versions: cliJson<V[]>(['versions', d.id]) ?? [] }))
     .filter((d) => d.versions.length > 1);
   expect(multi.length, 'the live data has a Document with more than one Version').toBeGreaterThan(0);
