@@ -109,19 +109,16 @@ pub fn origin_of_url(url: &str) -> Option<String> {
 /// The source expression a page's fetches are limited to: `<origin>/s/<token>/`. With a
 /// sandbox URL the origin is that; without one it is the request's `Host` with no scheme (CSP
 /// then matches the page's own scheme), refused when it holds anything but host characters.
-fn content_source(st: &AppState, headers: &HeaderMap, token: &str) -> String {
+fn content_source(st: &AppState, headers: &HeaderMap, token: &str) -> Option<String> {
     if let Some(o) = st.sandbox.url.as_deref().and_then(origin_of_url) {
-        return format!("{o}/s/{token}/");
+        return Some(format!("{o}/s/{token}/"));
     }
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .map(str::trim)
         .filter(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || "-.:[]".contains(c)));
-    match host {
-        Some(h) => format!("{h}/s/{token}/"),
-        None => "'none'".to_string(),
-    }
+    host.map(|h| format!("{h}/s/{token}/"))
 }
 
 /// Who may frame a site page: the app's own origins (its public URL and the URL it serves on;
@@ -144,11 +141,15 @@ fn frame_ancestors(st: &AppState) -> String {
 
 /// The CSP of a site page: an opaque-origin sandbox that may run its own scripts and forms, and
 /// reach nothing but its own files under `src` (no network, no other origin, no framing others).
-pub fn page_csp(src: &str, ancestors: &str) -> String {
+/// Without a source (no usable `Host`), the page loads only what is inline and fetches nothing:
+/// `'none'` may not stand beside other sources, so it is the whole of `connect-src` alone.
+pub fn page_csp(src: Option<&str>, ancestors: &str) -> String {
+    let s = src.map(|s| format!(" {s}")).unwrap_or_default();
+    let connect = src.unwrap_or("'none'");
     format!(
-        "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' {src}; \
-         style-src 'unsafe-inline' {src}; img-src data: blob: {src}; font-src data: {src}; \
-         media-src data: blob: {src}; connect-src {src}; object-src 'none'; frame-src 'none'; \
+        "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'{s}; \
+         style-src 'unsafe-inline'{s}; img-src data: blob:{s}; font-src data:{s}; \
+         media-src data: blob:{s}; connect-src {connect}; object-src 'none'; frame-src 'none'; \
          worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {ancestors}"
     )
 }
@@ -234,7 +235,7 @@ async fn file(
         HeaderValue::from_str(&content_type).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
     if html {
-        let csp = page_csp(&content_source(&st, &headers, &token), &frame_ancestors(&st));
+        let csp = page_csp(content_source(&st, &headers, &token).as_deref(), &frame_ancestors(&st));
         if let Ok(v) = HeaderValue::from_str(&csp) {
             h.insert(header::CONTENT_SECURITY_POLICY, v);
         }
@@ -331,4 +332,25 @@ pub async fn create(
         serde_json::from_slice(&body).map_err(|e| ApiError::invalid(format!("bad JSON body: {e}")))?
     };
     Ok((StatusCode::CREATED, Json(open_session(&st, &auth, &doc, body.version)?)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: S51-06
+    #[test]
+    fn a_page_csp_without_a_source_fetches_nothing_and_stays_valid() {
+        let with = page_csp(Some("h.example.com/s/t/"), "'self'");
+        assert!(with.contains("script-src 'unsafe-inline' 'unsafe-eval' h.example.com/s/t/;"), "{with}");
+        assert!(with.contains("connect-src h.example.com/s/t/;"), "{with}");
+        let without = page_csp(None, "'self'");
+        assert!(without.contains("connect-src 'none';"), "{without}");
+        assert!(without.contains("script-src 'unsafe-inline' 'unsafe-eval';"), "{without}");
+        // `'none'` never stands beside another source in one directive.
+        for d in without.split(';').map(str::trim) {
+            let parts: Vec<&str> = d.split_whitespace().collect();
+            assert!(!(parts.contains(&"'none'") && parts.len() > 2), "{d}");
+        }
+    }
 }

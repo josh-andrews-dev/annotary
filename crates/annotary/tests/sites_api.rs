@@ -588,9 +588,12 @@ fn the_sandbox_listener_stops_within_the_drain_even_with_a_stuck_connection() {
     use std::io::Write;
     let mut ts = TestServer::start_with_sandbox();
     let addr = ts.sandbox_url.clone().unwrap().trim_start_matches("http://").to_string();
-    // A request that never finishes its headers keeps its connection busy.
+    // A request that never finishes its headers keeps its connection busy, on both listeners: the
+    // two drains must share one DRAIN_MAX, not run one after the other.
     let mut stuck = std::net::TcpStream::connect(&addr).unwrap();
     stuck.write_all(b"GET /sandbox/health HTTP/1.1\r\nHost: x\r\n").unwrap();
+    let mut stuck_main = std::net::TcpStream::connect(ts.url.trim_start_matches("http://")).unwrap();
+    stuck_main.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n").unwrap();
     std::thread::sleep(std::time::Duration::from_millis(100));
     let started = std::time::Instant::now();
     ts.shutdown();
@@ -598,4 +601,5 @@ fn the_sandbox_listener_stops_within_the_drain_even_with_a_stuck_connection() {
     assert!(took < annotary::server::DRAIN_MAX + std::time::Duration::from_millis(1500), "{took:?}");
     assert!(std::net::TcpStream::connect(&addr).is_err(), "the sandbox listener is closed");
     drop(stuck);
+    drop(stuck_main);
 }
