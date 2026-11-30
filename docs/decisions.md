@@ -629,3 +629,24 @@ for a site's Questions and one Question model (title, Option label and descripti
 for both kinds; rejected Questions inside `index.html` because they tangle review into site code.
 Chose `label` to stay a Thread Question's label in the Question JSON and added `text` / `desc` for
 every Option, so the page's current controls read the same until the Decision cards replace them.
+
+## 2026-11-29: the site review workbench and Decision Cards (D5 A, D6 Q1)
+
+Chose a site's page to keep the Document header and add a site bar, the sandboxed frame and a
+360px rail whose Threads are the cards `thread_card` draws in `#cd-doc`, so `app.js` keeps them live
+unchanged; rejected a second card renderer in JS for the rail because card markup has one renderer.
+Chose to put the workbench's styles and script in `site.css` / `site.js`, inlined only on a site's
+pages, and to add one small hook to `app.js` (`openComposer({kind: 'site', label, json})`) for page
+and pin Threads; rejected moving the composer into `site.js` because it would copy the optimistic
+post and rollback. The hook costs every page 274 bytes; the list stays under its ceiling. Chose `]`
+for the rail on a site's page (Direction A's key) though `app.js` reads it as newer Version
+elsewhere; `[` stays older Version there. Chose to renew the content session 90 seconds before it
+expires and reopen the frame on the new one; rejected longer sessions because a token in a frame's
+URL should stay short-lived. Chose to retire the controls v0.8.0 spliced into the Markdown (a row at
+each place, radios in list items, buttons in the Decided cell) for one quiet pill in the Decided
+cell and a Decisions panel of cards, the same cards on sites; rejected keeping pills at each
+Question's place because the table is enough to find them and the prose stays the author's. Chose
+**Other…** to open a note in the card and save it only on **Save**, with **Discuss in Thread →**
+opening the Question's Thread only when clicked; rejected opening a Thread on Other because most
+reasons fit a note. A site's Question Thread is a page Thread on its page (the store took only span
+Threads, which a site refuses).

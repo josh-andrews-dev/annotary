@@ -61,27 +61,39 @@ leaves them out, and the server never writes Markdown. Why each choice: `docs/de
   missing row in one call;
   the filled file differs from the Sidecar's base, so `push` sends it, and the next `pull` treats the
   same filled bytes as no local edit (any other difference still refuses).
-- **The page** (`qview.rs`, spliced before the Thread strips, so the first paint is final): a
-  `.cd-qrow` after the place block, `input.cd-qradio` at an Option block's leading edge, `.cd-qcell`
-  in the table's `Decided` cell, `#cd-qsum` / `#cd-qaccept` in the header, and `.cd-qans` leading a
-  Question Thread's card (also in the fragment). Everything added carries `cd-qx`: page chrome, not the Document's text.
-  `app.js` keeps it out of the text a selection maps (`textNodes`, `docText`, `tightRange`), so a
-  selection across a Question's row, radio or cell (or starting in one) maps to the Document text
-  it covers, and one wholly inside the chrome gets no pill; it is
-  `user-select: none`, so a copy leaves it out; and a reader of the Document's text (the
-  `version-diff` scenario, `tests/web/actions.ts`) removes `.cd-strip, .cd-qx`, which is how a
-  Version page reads back as its Compare page's newer side (S50-16). Read-only (older Version, deleted, no `comment`):
-  buttons disabled. `#cd-data.questions` is the `Shown` JSON, present only with Questions.
-  `questions.js` waits for `window.cd` (app.js boots after a frame), answers through `cd.api` (so
-  embed mode works), updates optimistically with rollback and a toast, re-reads on
-  `question.answered` (`window.cdq`, called by `onLiveEvent`), and opens the Question's Thread for
-  **Other…** / **Comment** (`cd.openComposer({kind: 'question', key, line, done})`). An Answer sends
-  `D.version` (the Version shown), so a page left behind by a push gets 409 `not_head`; on
-  `version.pushed` past it (or that 409) the controls are disabled and **Accept recommended** hidden.
-  `boot` waits for the `window.cd` whose `app` is this page's `.cd-app` and stops when its embed
-  generation is stale; `app.js`' `main` clears `window.cdq`; `thread.created` with `options`
-  re-reads, so a Question asked live answers from its card. The styles and
-  script are inlined only on a page that shows a Question.
+- **The page** (`qview.rs`; Decision Cards, D6 Q1, 2026-11-29): nothing is spliced into the prose
+  but one `button.cd-qx.cd-qpill[data-q]` per table Question at the end of its `Decided` cell
+  (`D2 · Needs answer →`, `D1 · Answered: A →`, `D1 · Decided: A →`; `qview::status`, the decided
+  text's leading Option id or its first 24 characters), spliced before the Thread strips so the first
+  paint is final. The Decisions panel `aside#cd-dpanel` (`panel_html`) holds a `.cd-dcard[data-q]`
+  per table Question: `.cd-dkey`, `.cd-dtitle`, `.cd-dstate`, a site's `.cd-dpage[data-page]` chip,
+  one `button.cd-dopt[data-o][aria-pressed]` per Option (`.cd-dmark`, `.cd-dok`, the words in
+  `<b>`, `.cd-drec`, `.cd-ddesc`, `.cd-dvote` of `.cd-dv` handles) and `.cd-dother`, the note
+  (`.cd-dnote` with `textarea.cd-dnote-in`, `.cd-dsave`), `.cd-dnotes`, `.cd-ddiscuss`; a decided
+  Question is `details.cd-ddone`. The footer has `#cd-qsum` and `#cd-qaccept` (rendered `hidden`
+  at 0, absent when the viewer cannot answer). On Markdown the panel follows `</article>` inside
+  `main.cd-layout`, `hidden`, opened by the pills or the header's `#cd-qopen` (`Decisions 1/2`); a
+  site shows it as its rail's Decisions tab and `#cd-qopen` sits on the site bar. A Thread-asked
+  Question's card still leads with `.cd-qans` (its labels as `.cd-qopt` buttons, `.cd-qwho`). The pill
+  carries `cd-qx`, so `app.js` keeps it out of selection mapping (`textNodes`, `docText`,
+  `tightRange`), `user-select: none` leaves it out of a copy, and a reader of the Document's text
+  (the `version-diff` scenario, `tests/web/actions.ts`) removes `.cd-strip, .cd-qx`, which is how a
+  Version page reads back as its Compare page's newer side (S50-16). Read-only (older Version,
+  deleted, no `comment`): rows disabled, no note, no Discuss, no Accept. `#cd-data.questions` is the
+  `Shown` JSON, present only with Questions. `questions.js` waits for `window.cd` (app.js boots
+  after a frame), answers through `cd.api` (so embed mode works), updates the card, its voters and
+  notes, the pill and the counts optimistically with rollback and a toast, re-reads on
+  `question.answered` (`window.cdq`, called by `onLiveEvent`). A row answers, the pressed one
+  withdraws; **Other…** only opens the note (the saved note in it), **Save** / ⌘↩ sends
+  `{option: "other", version, note}`, Escape closes it; **Discuss in Thread →** opens the Question's
+  Thread (a reply when it has one, else `cd.openComposer({kind: 'question', …})`, on a site a page
+  Thread composer) and closes the Markdown panel. `k` in the panel is Accept recommended (capture
+  phase, before `app.js`' `k`). An Answer sends `D.version` (the Version shown), so a page left
+  behind by a push gets 409 `not_head`; on `version.pushed` past it (or that 409) the rows are
+  disabled and **Accept recommended** hidden. `boot` waits for the `window.cd` whose `app` is this
+  page's `.cd-app` and stops when its embed generation is stale; `app.js`' `main` clears
+  `window.cdq`; `thread.created` with `options` re-reads, so a Question asked live answers from its
+  card. The styles and script are inlined only on a page that shows a Question.
 - **CLI:** `answer DOC KEY OPTION|none` (`KEY  OPTION`; `--json key option changed version`, `doc`,
   `name`); `show`'s `questions: D4=B D5=- D7=A* t9=other` line (omitted when none; two Members
   `D4=B@rowan,A@sam`; `decided`) and `--json questions`; `thread new --ask LABEL` (2 to 6);
@@ -96,4 +108,4 @@ leaves them out, and the server never writes Markdown. Why each choice: `docs/de
   `tests/e2e/89-questions/`, `tests/web/questions.spec.ts`, the Question test in
   `tests/web/embed.spec.ts` (S50-13), `tests/cli_skill.rs` (S50-14), the access rows; the live
   scenario `verify/scenarios/questions.spec.ts`.
-- **Titles, labels, notes, sites** (ADR 0003 / D4): `Question.title` (the place block's text, the key and its punctuation left out, `TITLE_MAX`), `labels [{id, label, desc}]` (each Option block's text after its lead: the label to the first sentence or clause break, the rest the description; `LABEL_MAX` / `DESC_MAX`) and `page` (sites); none of them is in the digest, `from_json` reads Questions stored without them, and `check_questions` checks a commit that sends none by `Question::same_core` and stores the server's own. A site's `annotary.questions.json` is `find_site` (same rules; `row` = the Question's position), filled by `fill_site_decided` and checked by `check_recorded_site` (the missing `text` is the `"decided"` line); `pull` of the head writes it, `push` refuses a file that leaves Answers out (`missing_error_site`). Answers: `answers.note` (schema v9, `NOTE_MAX` 2,000; none on a withdrawal; a new note is a change), `PUT …/answer {note}`, `answer --note`, the Sidecar's `answers[].note`. The API's Question JSON adds `title`, `page`, each Option's `text` / `desc` (`label` stays a Thread Question's label, which the page's buttons read) and each Answer's `note`. The page's controls are unchanged until the Decision cards replace them.
+- **Titles, labels, notes, sites** (ADR 0003 / D4): `Question.title` (the place block's text, the key and its punctuation left out, `TITLE_MAX`), `labels [{id, label, desc}]` (each Option block's text after its lead: the label to the first sentence or clause break, the rest the description; `LABEL_MAX` / `DESC_MAX`) and `page` (sites); none of them is in the digest, `from_json` reads Questions stored without them, and `check_questions` checks a commit that sends none by `Question::same_core` and stores the server's own. A site's `annotary.questions.json` is `find_site` (same rules; `row` = the Question's position), filled by `fill_site_decided` and checked by `check_recorded_site` (the missing `text` is the `"decided"` line); `pull` of the head writes it, `push` refuses a file that leaves Answers out (`missing_error_site`). Answers: `answers.note` (schema v9, `NOTE_MAX` 2,000; none on a withdrawal; a new note is a change), `PUT …/answer {note}`, `answer --note`, the Sidecar's `answers[].note`. The API's Question JSON adds `title`, `page`, each Option's `text` / `desc` (`label` stays a Thread Question's label, which the page's buttons read) and each Answer's `note`. The page shows them in the Decision Cards (above).

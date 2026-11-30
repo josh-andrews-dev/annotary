@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pricing · Fieldnotes</title><link rel="stylesheet" href="css/site.css"></head>
+<body>
+<header><b>Fieldnotes</b><nav><a href="index.html">Overview</a><a href="pricing.html" aria-current="page">Pricing</a><a href="features.html">Features</a><a href="faq.html">FAQ</a></nav></header>
+<main>
+<h1>Simple pricing for small teams</h1>
+<p class="lead">Local-first notes that sync over your own network.</p>
+<div class="toggle" id="billing"><button type="button" aria-pressed="true">Annual · Save 20%</button><button type="button" aria-pressed="false">Monthly</button></div>
+<div class="plans" id="plans">
+<div class="plan"><h3>Solo</h3><div class="price">$0</div><p>Unlimited local notebooks.</p><a class="btn" href="#download">Download free</a></div>
+<div class="plan pop" id="pro"><h3>Pro</h3><div class="price">$19</div><p>Encrypted sync, version history, and reviews across unlimited vaults.</p><a class="btn primary" href="#trial">Start a 14-day free trial</a></div>
+<div class="plan" id="team"><h3>Team</h3><div class="price">$57</div><p>Shared vaults, granular grants, and audit exports.</p><a class="btn" href="#team">Choose Team</a></div>
+</div>
+<script>document.querySelectorAll("#billing button").forEach(function(b){b.addEventListener("click",function(){document.querySelectorAll("#billing button").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))})})})</script>
+</main>
+<footer><a href="faq.html">Questions? Read the FAQ →</a><span>Made-up product for tests · <a href="https://example.com/blog">Blog</a></span></footer>
+</body>
+</html>

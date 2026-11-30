@@ -38,17 +38,21 @@ test('a decisions table is answered, shown, pulled filled and pushed', async ({ 
 
   // A click in the browser answers D1; the CLI answers D2.
   await openDoc(page, id);
-  await page.locator('.cd-qrow[data-q="D1"] .cd-qopt[data-o="B"]').click();
-  await expect(page.locator('.cd-qrow[data-q="D1"] .cd-qwho')).toHaveText(/^B @/);
+  await page.locator('.cd-qpill[data-q="D1"]').click();
+  await page.locator('.cd-dcard[data-q="D1"] .cd-dopt[data-o="B"]').click();
+  await expect(page.locator('.cd-dcard[data-q="D1"] .cd-dopt[data-o="B"] .cd-dv')).toHaveText(/^@/);
+  await expect(page.locator('.cd-qrow, .cd-qradio, .cd-qcell')).toHaveCount(0);
   cli(['answer', id, 'D2', 'C']);
   await expect.poll(() => cli(['show', id])).toContain('questions: D1=B D2=C');
   await page.reload();
   await page.waitForSelector('.cd-app.cd-ready');
+  await expect(page.locator('#cd-qopen')).toHaveText(/2\/2$/);
+  await page.locator('#cd-qopen').click();
   await expect(page.locator('#cd-qsum')).toHaveText('2 of 2 answered');
   await shot(page, 'questions-document');
   await page.emulateMedia({ colorScheme: 'dark' });
   await openDoc(page, id, 390);
-  await page.locator('.cd-qrow[data-q="D1"]').scrollIntoViewIfNeeded();
+  await page.locator('.cd-qpill[data-q="D1"]').click();
   await shot(page, 'questions-phone-dark');
   await page.emulateMedia({ colorScheme: 'light' });
 
@@ -65,7 +69,7 @@ test('a decisions table is answered, shown, pulled filled and pushed', async ({ 
   expect(cli(['push', file, '-m', 'record the decisions'])).toContain('\tv2');
   expect(cli(['show', id])).toContain('questions: D1=decided D2=decided');
   await openDoc(page, id);
-  await expect(page.locator('.cd-qrow[data-q="D1"]')).toHaveClass(/cd-qdone/);
+  await expect(page.locator('.cd-qpill[data-q="D1"]')).toHaveClass(/cd-dst-done/);
   await shot(page, 'questions-decided');
   fs.writeFileSync(path.join(OUT, 'questions-filled.md'), filled);
 });

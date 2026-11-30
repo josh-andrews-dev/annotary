@@ -142,13 +142,20 @@ fn render(st: &AppState, auth: &Auth, headers: &HeaderMap, q: &ListPageQuery) ->
             ),
             true => "<span class=\"cd-deleted\">deleted</span>".to_string(),
         };
+        // ADR 0003: a site says so, with its page count (`.cd-chip`: no new styles on this page).
+        let kind = match d["page_count"].as_u64() {
+            Some(n) if s("kind") == "site" => {
+                format!(" <span class=\"cd-chip\">Site \u{b7} {n} {}</span>", if n == 1 { "page" } else { "pages" })
+            }
+            _ => String::new(),
+        };
         let open = d["open_threads"].as_u64().unwrap_or(0);
         let mine = d["mentions_me"].as_u64().unwrap_or(0);
         let mine_tag =
             if mine > 0 { format!(" <span class=\"cd-mention cd-small\">{mine} @you</span>") } else { String::new() };
         body_rows.push_str(&format!(
             "<tr class=\"cd-docrow\" data-id=\"{id}\"><td class=\"cd-col-id cd-mono\"><a href=\"/d/{id}\">{id}</a></td>\
-             <td><a class=\"cd-docname\" href=\"/d/{id}\">{name}</a>{deleted_tag}{title}</td>\
+             <td><a class=\"cd-docname\" href=\"/d/{id}\">{name}</a>{kind}{deleted_tag}{title}</td>\
              <td class=\"cd-col-ver\">v{ver}</td><td class=\"cd-col-action\">{action_cell}</td>\
              <td class=\"cd-num cd-col-open\">{open}{mine_tag}</td><td class=\"cd-col-updated\">{updated}</td></tr>",
             id = esc(id),

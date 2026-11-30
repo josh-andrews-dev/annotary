@@ -1,6 +1,6 @@
 //! Questions on the web pages, in Rust (the browser tests are `tests/web/questions.spec.ts`): the
-//! controls spliced into the first paint, the header count, a decided Question, the read-only
-//! states, the card of a Question's Thread, and pages without Questions left as they were.
+//! table's pills and the Decision Cards in the first paint, the counts, a decided Question, the
+//! read-only states, the card of a Question's Thread, and pages without Questions left as they were.
 
 use annotary::testing::TestServer;
 use annotary_sidecar::identity::sha256_hex;
@@ -36,9 +36,14 @@ fn page(ts: &TestServer, path: &str) -> String {
     r.body_mut().read_to_string().unwrap()
 }
 
+/// The page's body up to its data (the inlined styles and scripts hold the same class names).
+fn markup(html: &str) -> &str {
+    &html[html.find("<body>").unwrap()..html.find("<script type=\"application/json\" id=\"cd-data\">").unwrap()]
+}
+
 /// The page up to the end of the Document (the inlined script holds the same class names).
 fn rendered(html: &str) -> &str {
-    &html[..html.find("</article></main>").unwrap()]
+    &html[..html.find("</article>").unwrap()]
 }
 
 fn answer(ts: &TestServer, id: &str, key: &str, option: &str, version: u32) {
@@ -49,47 +54,72 @@ fn answer(ts: &TestServer, id: &str, key: &str, option: &str, version: u32) {
     assert!(r.status().is_success());
 }
 
-// spec: S50-11, S50-12
+// spec: S50-11, S50-12, S54-01
 #[test]
-fn the_controls_are_in_the_first_paint() {
+fn the_table_keeps_its_prose_and_the_cards_are_in_the_first_paint() {
     let ts = TestServer::start();
     let id = create(&ts, "plan", PLAN);
     answer(&ts, &id, "D1", "B", 1);
     let html = page(&ts, &format!("/d/{id}"));
     let doc = rendered(&html);
-    // The row at D1's place, the viewer's Answer pressed, "rec" on A, the who-chose text.
-    assert!(doc.contains("<div class=\"cd-qx cd-qrow\" data-q=\"D1\" role=\"group\""), "{doc}");
-    assert!(doc.contains("data-o=\"B\" aria-pressed=\"true\""), "{doc}");
-    assert!(doc.contains("<span class=\"cd-qrec\">rec</span>"));
-    assert!(doc.contains("<span class=\"cd-qwho\" aria-live=\"polite\">B @rowan</span>"));
-    assert!(doc.contains("Other\u{2026}</button>") && doc.contains("data-act=\"qcomment\""));
-    // A radio at each Option's own list item, named by its text, B checked.
-    assert!(doc.contains("<li data-l=\"10-10\"><input type=\"radio\" class=\"cd-qx cd-qradio\" name=\"cd-q-D1\" data-q=\"D1\" data-o=\"A\" aria-label=\"D1: A. The existing box.\">"), "{doc}");
-    assert!(doc.contains("data-o=\"B\" aria-label=\"D1: B. A new VM.\" checked>"), "{doc}");
-    // The Decided cell of D1 holds the Answers; D2's cell is the Version's text, decided, no controls.
-    assert!(doc.contains("<span class=\"cd-qx cd-qcell\" data-q=\"D1\""), "{doc}");
-    assert!(!doc.contains("data-q=\"D2\" role"), "{doc}");
-    assert!(doc.contains("done: B"));
-    // The header: 2 of 2 answered (D1 by me, D2 decided); nothing left to accept.
-    assert!(html.contains("<span class=\"cd-chip cd-qsum\" id=\"cd-qsum\">2 of 2 answered</span>"));
-    assert!(!html.contains("id=\"cd-qaccept\""));
+    // Nothing is spliced into the prose but one pill per Question, in its Decided cell.
+    for gone in ["cd-qrow", "cd-qradio", "cd-qcell", "<input type=\"radio\""] {
+        assert!(!html.contains(gone), "{gone} is retired");
+    }
+    assert!(doc.contains("<li data-l=\"10-10\">A. The existing box.</li>"), "{doc}");
+    assert!(doc.contains("<button type=\"button\" class=\"cd-qx cd-qpill cd-dst-mine\" data-q=\"D1\" aria-controls=\"cd-dpanel\">D1 \u{b7} Answered: B \u{2192}</button></td>"), "{doc}");
+    assert!(
+        doc.contains("done: B <button type=\"button\" class=\"cd-qx cd-qpill cd-dst-done\" data-q=\"D2\""),
+        "{doc}"
+    );
+    // A cell that does not start with an Option id reads as written (cut at 24 characters).
+    assert!(doc.contains("D2 \u{b7} Decided: done: B \u{2192}"), "{doc}");
+    // The panel: hidden, after the Document, a card per Question.
+    let panel = &html[html.find("<aside class=\"cd-dpanel\" id=\"cd-dpanel\"").expect("the panel")..];
+    let panel = &panel[..panel.find("</aside>").unwrap()];
+    assert!(panel.contains("aria-label=\"Decisions\" tabindex=\"-1\" hidden>"), "{panel}");
+    // D1: its title, its state, a full-width row per Option with its words, Recommended and who chose it.
+    assert!(panel.contains("<span class=\"cd-dkey\">D1</span><span class=\"cd-dtitle\" id=\"cd-dqt-D1\">Where it runs</span><span class=\"cd-dstate\">Answered: B</span>"), "{panel}");
+    assert!(panel.contains("data-o=\"A\" aria-pressed=\"false\">"), "{panel}");
+    assert!(
+        panel.contains(
+            "<span class=\"cd-dok\">A</span> <b>The existing box</b><span class=\"cd-drec\">Recommended</span>"
+        ),
+        "{panel}"
+    );
+    assert!(panel.contains("data-o=\"B\" aria-pressed=\"true\">"), "{panel}");
+    assert!(panel.contains("<span class=\"cd-dvote\"><span class=\"cd-dv\">@rowan</span></span>"), "{panel}");
+    assert!(panel.contains("class=\"cd-dopt cd-dother\" data-o=\"other\""), "{panel}");
+    assert!(panel.contains("Discuss in Thread \u{2192}</button>"), "{panel}");
+    // D2 is decided: a closed card that says so, its rows disabled.
+    assert!(panel.contains("<details class=\"cd-dcard cd-ddone cd-dst-done\" data-q=\"D2\""), "{panel}");
+    assert!(panel.contains("<span class=\"cd-dstate\">Decided: done: B</span></summary>"), "{panel}");
+    // The footer and the header: 2 of 2 answered (D1 by me, D2 decided); nothing left to accept.
+    assert!(panel.contains("<span class=\"cd-qsum\" id=\"cd-qsum\">2 of 2 answered</span>"), "{panel}");
+    assert!(
+        panel.contains("id=\"cd-qaccept\" aria-keyshortcuts=\"K\" hidden>Accept recommended (0)</button>"),
+        "{panel}"
+    );
+    assert!(html.contains("id=\"cd-qopen\" aria-controls=\"cd-dpanel\" aria-expanded=\"false\" title=\"2 of 2 answered\">Decisions <b id=\"cd-qopen-n\">2/2</b></button>"));
     // The script and styles come along, and the data names the Questions.
-    assert!(html.contains("cd-qaccept") && html.contains(".cd-qrow{"));
+    assert!(html.contains(".cd-dopt{") && html.contains("function focusCard"));
     let start = html.find("id=\"cd-data\">").unwrap() + 13;
     let data: Value = serde_json::from_str(&html[start..start + html[start..].find("</script>").unwrap()]).unwrap();
     assert_eq!(data["questions"][0]["key"], "D1");
+    assert_eq!(data["questions"][0]["options"][1]["text"], "A new VM");
 }
 
-// spec: S50-12
+// spec: S50-12, S54-01
 #[test]
 fn read_only_states_and_pages_without_questions() {
     let ts = TestServer::start();
     let id = create(&ts, "plan", PLAN.replace("| D2 | A, B | B | done: B |", "| D2 | A, B | B | |").as_str());
     // Accept recommended counts the undecided Questions with a Recommended I have not answered.
     let html = page(&ts, &format!("/d/{id}"));
-    assert!(html.contains("0 of 2 answered") && html.contains("Accept recommended (2)"), "{html}");
+    assert!(html.contains("0 of 2 answered") && html.contains(">Accept recommended (2)</button>"), "{html}");
+    assert!(html.contains("D2 \u{b7} Needs answer \u{2192}"));
     answer(&ts, &id, "D1", "A", 1);
-    // A new Version: v1 is read-only, its controls disabled, its Answers shown as they stood.
+    // A new Version: v1 is read-only, its rows disabled, its Answers shown as they stood.
     let hash = upload(&ts, &format!("{PLAN}\nMore.\n"));
     let (s, v) = ts.post(
         &format!("/api/v1/docs/{id}/versions"),
@@ -98,19 +128,20 @@ fn read_only_states_and_pages_without_questions() {
     );
     assert_eq!(s, 201, "{v}");
     let old = page(&ts, &format!("/d/{id}/v/1"));
-    let doc = rendered(&old);
-    assert!(doc.contains("aria-pressed=\"true\" disabled"), "{doc}");
-    assert!(!old.contains("id=\"cd-qaccept\""));
+    let old = markup(&old);
+    assert!(old.contains("data-o=\"A\" aria-pressed=\"true\" disabled>"), "{old}");
+    assert!(!old.contains("id=\"cd-qaccept\"") && !old.contains("cd-ddiscuss") && !old.contains("cd-dnote-in"));
     // A deleted Document: read-only too.
     ts.store.delete_document(&ts.owner_id, &id).unwrap();
     let del = page(&ts, &format!("/d/{id}"));
-    assert!(rendered(&del).contains(" disabled>"), "{del}");
-    // Without Questions: no controls, no Question script or styles, on the Document and the list.
+    assert!(del.contains("class=\"cd-dopt\" data-o=\"B\" aria-pressed=\"false\" disabled>"), "{del}");
+    // Without Questions: no pill, no panel, no Question script or styles, on the Document and the list.
     let plain = create(&ts, "notes", "# Notes\n\nNothing to decide.\n");
     let html = page(&ts, &format!("/d/{plain}"));
-    assert!(!html.contains("cd-qaccept") && !html.contains(".cd-qrow{") && !html.contains("cd-qsum"));
+    assert!(!html.contains("cd-dpanel") && !html.contains(".cd-dopt{") && !html.contains("cd-qopen"));
+    assert!(html.contains("</article></main></div>"), "a Markdown page without Questions is as it was");
     let list = page(&ts, "/");
-    assert!(!list.contains("cd-qaccept") && !list.contains(".cd-qrow{"));
+    assert!(!list.contains("cd-dpanel") && !list.contains(".cd-dopt{"));
 }
 
 // spec: S50-09, S50-12

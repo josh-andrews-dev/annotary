@@ -270,6 +270,8 @@ The developer wants one place where humans and agents, with equal standing, can 
 184. As an author or an agent, I want to push a static HTML site (a folder of pages, styles, scripts and images, no server code) as one Document with Versions, so that it is reviewed like Markdown at one link, offline and isolated from the Annotary session that shows it (ADR 0003).
 185. As a reviewer, I want to comment on a page of a site, or pin an element or a piece of text on it, and have the comment follow it to the next Version or show as orphaned, so that feedback on a prototype stays where it was given.
 186. As an author who puts decisions to my readers, I want each Question to carry a title and a label and a short description per Option, from my decisions table or from a site's `annotary.questions.json`, and an answer to carry a note, so that the choices read clearly wherever they are shown.
+187. As a reviewer of a multi-page site, I want one workbench with the site live beside its Threads and Decisions, where I switch pages, use the site, pin an element or text in Comment mode, jump to a Thread on any page, preview it at phone width and compare two Versions side by side, so that reviewing a prototype feels like reviewing a Document (ADR 0003).
+188. As a reader asked to decide, I want each Question shown as one readable card, with every Option's words, why it is offered, which one is recommended and who chose what, the same on Markdown and sites, and the Document's own table left as prose with one quiet status pill per row, so that answering is clear and the text stays readable. (It replaces the controls spliced into the text: `docs/decisions.md`, 2026-11-29.)
 
 ## Implementation Decisions
 

@@ -524,8 +524,10 @@ test('a Question is answered through the bridge; the frame asks nothing itself',
   const md = '# Plan\n\n| Decision | Options | Decided |\n|---|---|---|\n| D1 | A, B | |\n\n## D1. Where\n\n- A. Here.\n- B. There.\n';
   const doc = seed('emb-q', md);
   const e = await embed(page, `/d/${doc.id}`);
-  await e.fl.locator('.cd-qrow[data-q="D1"] .cd-qopt[data-o="B"]').click();
-  await expect(e.fl.locator('.cd-qrow[data-q="D1"] .cd-qwho')).toHaveText(/^B @/);
+  await e.fl.locator('.cd-qpill[data-q="D1"]').click();
+  await e.fl.locator('.cd-dcard[data-q="D1"] .cd-dopt[data-o="B"]').click();
+  await expect(e.fl.locator('.cd-dcard[data-q="D1"] .cd-dopt[data-o="B"] .cd-dv')).toHaveText(/^@/);
+  await expect(e.fl.locator('.cd-qpill[data-q="D1"]')).toHaveText('D1 · Answered: B →');
   await expect.poll(async () => (await api(`/api/v1/docs/${doc.id}/questions`)).questions[0].answers.length).toBe(1);
   const asked = (await e.msgs()).filter((m) => m.type === 'annotary-req' && (m.path || '').includes('/questions/'));
   expect(asked.map((m) => m.method)).toContain('PUT');
@@ -561,7 +563,8 @@ test('a page written over one with Questions acts only on its own Document', asy
     w.__held.splice(0).forEach((f: FrameRequestCallback) => f(performance.now()));
   });
   await expect(fl.locator('.cd-app.cd-docpage.cd-ready')).toHaveAttribute('data-doc', y.id);
-  await fl.locator('.cd-qrow[data-q="D1"] .cd-qopt[data-o="B"]').click();
+  await fl.locator('.cd-qpill[data-q="D1"]').click();
+  await fl.locator('.cd-dcard[data-q="D1"] .cd-dopt[data-o="B"]').click();
   await expect.poll(async () => (await api(`/api/v1/docs/${y.id}/questions`)).questions[0].answers.length).toBe(1);
   await page.waitForTimeout(500);
   expect((await api(`/api/v1/docs/${z.id}/questions`)).questions[0].answers).toEqual([]);

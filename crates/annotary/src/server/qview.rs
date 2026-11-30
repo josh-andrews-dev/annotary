@@ -1,22 +1,24 @@
-//! Questions on the Document page (`docs/dev/questions.md`): the controls spliced into the first
-//! paint from the Version's `questions` (`questions::shown`), the header's count and **Accept
-//! recommended**, and the block a Question's Thread card leads with. One renderer: the page, the
-//! card fragment and `ui/questions.js` (which only flips pressed states and the who-chose text)
-//! read the same [`Shown`] list.
+//! Questions on the Document page (`docs/dev/questions.md`): the Decision Cards (one component
+//! for Markdown Documents and sites), the quiet status pill in a decisions table's `Decided`
+//! cell, the header's Decisions pill, and the block a Question's Thread card leads with. One
+//! renderer: the page, the card fragment and `ui/questions.js` (which only flips pressed states,
+//! voters, notes and counts) read the same [`Shown`] list.
 //!
-//! Every element this module adds carries `cd-qx`, so `app.js` keeps it out of selection mapping
-//! and highlight search like a Thread strip. What it adds:
-//! - after a Question's place block, `.cd-qrow[data-q]`: the key, one `.cd-qopt[data-o]` button
-//!   per Option (`aria-pressed` = the viewer's Answer; "rec" marks the recommended one), **Other…**,
-//!   **Comment**, and `.cd-qwho` (who chose what, in words);
-//! - at an Option's own block's leading edge, `input.cd-qradio[type=radio]` named by the block's
-//!   text (the text itself stays selectable);
-//! - in the decisions table's `Decided` cell, `.cd-qcell` with the Answers (marked apart from the
-//!   cell's own text) and the same buttons; a decided Question shows the cell as written;
+//! What it adds:
+//! - in the decisions table's `Decided` cell, one `button.cd-qx.cd-qpill[data-q]`
+//!   (`D2 · Needs answer →`) that opens the Question's card; nothing else goes into the prose;
+//! - `#cd-dpanel`, the Decisions panel: a `.cd-dcard[data-q]` per table Question (key, title,
+//!   page chip, status, one full-width `.cd-dopt[data-o]` row per Option with its words, its
+//!   description, `Recommended` and who chose it, **Other…** with an inline note, **Discuss in
+//!   thread →**), and the sticky footer (`#cd-qsum`, **Accept recommended (K)**); a decided
+//!   Question is a closed `details` that reads `Decided: …`;
+//! - `#cd-qopen`, the pill that opens the panel (the header on Markdown, the site bar on a site);
 //! - read-only (an older Version, a deleted Document, no `comment`): the same, buttons disabled.
+//!
+//! The pill carries `cd-qx`, so `app.js` keeps it out of selection mapping like a Thread strip.
 
 use super::questions::Shown;
-use super::splice::{Block, insertion_point, scan};
+use super::splice::scan;
 use super::ui::esc;
 
 /// What the viewer may do with the controls.
@@ -31,7 +33,7 @@ pub struct Ctx<'a> {
 pub fn who_text(s: &Shown) -> String {
     let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
     for a in &s.answers {
-        let h = format!("@{}{}", a.handle, if a.changed { "*" } else { "" });
+        let h = handle(a);
         match groups.iter_mut().find(|(o, _)| *o == a.option) {
             Some((_, g)) => g.push(h),
             None => groups.push((&a.option, vec![h])),
@@ -43,30 +45,54 @@ pub fn who_text(s: &Shown) -> String {
     groups.iter().map(|(o, hs)| format!("{} {}", s.label_of(o), hs.join(", "))).collect::<Vec<_>>().join(" · ")
 }
 
+fn handle(a: &super::questions::ShownAnswer) -> String {
+    format!("@{}{}", a.handle, if a.changed { "*" } else { "" })
+}
+
 fn mine<'a>(s: &'a Shown, me: &str) -> Option<&'a str> {
     s.answers.iter().find(|a| a.handle == me).map(|a| a.option.as_str())
 }
 
-/// The Option buttons (and **Other…** / **Comment** for a table Question).
-fn buttons(s: &Shown, cx: &Ctx, extra: bool) -> String {
+fn my_note<'a>(s: &'a Shown, me: &str) -> Option<&'a str> {
+    s.answers.iter().find(|a| a.handle == me).and_then(|a| a.note.as_deref())
+}
+
+/// The Option a filled `Decided` cell names when it starts with one (`A (@rowan, …)`), else the
+/// cell's first words.
+fn decided_short(s: &Shown, d: &str) -> String {
+    let d = d.trim();
+    let lead: String = d.chars().take_while(|c| c.is_alphanumeric() || *c == '-').collect();
+    if s.options.iter().any(|o| o.id == lead) || lead.eq_ignore_ascii_case("other") {
+        return lead;
+    }
+    let mut cut: String = d.chars().take(24).collect();
+    if d.chars().count() > 24 {
+        cut.push('\u{2026}');
+    }
+    cut
+}
+
+/// The Question's state for the viewer: its class (`open`, `mine`, `done`) and words.
+pub fn status(s: &Shown, me: &str) -> (&'static str, String) {
+    match (&s.decided, mine(s, me)) {
+        (Some(d), _) => ("done", format!("Decided: {}", decided_short(s, d))),
+        (None, Some(o)) => ("mine", format!("Answered: {}", if o == "other" { "Other" } else { o })),
+        (None, None) => ("open", "Needs answer".to_string()),
+    }
+}
+
+/// The Option buttons of a Question asked on a Thread (its card leads with them).
+fn buttons(s: &Shown, cx: &Ctx) -> String {
     let dis = if cx.can_answer { "" } else { " disabled" };
     let my = mine(s, cx.me);
     let mut out = String::new();
     for o in &s.options {
         let pressed = my == Some(o.id.as_str());
         let text = o.label.clone().unwrap_or_else(|| o.id.clone());
-        let rec = if s.rec.as_deref() == Some(o.id.as_str()) { "<span class=\"cd-qrec\">rec</span>" } else { "" };
         out.push_str(&format!(
-            "<button type=\"button\" class=\"cd-qopt\" data-o=\"{}\" aria-pressed=\"{pressed}\"{dis}><span class=\"cd-qmark\" aria-hidden=\"true\">\u{2713}</span>{}{rec}</button>",
+            "<button type=\"button\" class=\"cd-qopt\" data-o=\"{}\" aria-pressed=\"{pressed}\"{dis}><span class=\"cd-qmark\" aria-hidden=\"true\"></span>{}</button>",
             esc(&o.id),
             esc(&text)
-        ));
-    }
-    if extra {
-        let pressed = my == Some("other");
-        out.push_str(&format!(
-            "<button type=\"button\" class=\"cd-qopt cd-qother\" data-o=\"other\" aria-pressed=\"{pressed}\"{dis}><span class=\"cd-qmark\" aria-hidden=\"true\">\u{2713}</span>Other\u{2026}</button>\
-             <button type=\"button\" class=\"cd-link cd-qcmt\" data-act=\"qcomment\"{dis}>Comment</button>"
         ));
     }
     out
@@ -76,29 +102,13 @@ fn who_html(s: &Shown) -> String {
     format!("<span class=\"cd-qwho\" aria-live=\"polite\">{}</span>", esc(&who_text(s)))
 }
 
-/// The row at a Question's place.
-fn row_html(s: &Shown, cx: &Ctx) -> String {
-    let key = esc(&s.key);
-    if let Some(d) = &s.decided {
-        return format!(
-            "<div class=\"cd-qx cd-qrow cd-qdone\" data-q=\"{key}\"><span class=\"cd-qkey\">{key}</span> decided: <b>{}</b></div>",
-            esc(d)
-        );
-    }
+/// The quiet pill in the `Decided` cell: the key and the state, opening the Question's card.
+fn pill_html(s: &Shown, cx: &Ctx) -> String {
+    let (cls, text) = status(s, cx.me);
     format!(
-        "<div class=\"cd-qx cd-qrow\" data-q=\"{key}\" role=\"group\" aria-label=\"{key}: choose an option\"><span class=\"cd-qkey\">{key}</span>{}{}</div>",
-        buttons(s, cx, true),
-        who_html(s)
-    )
-}
-
-/// The `Decided` cell's controls (an undecided Question).
-fn cell_html(s: &Shown, cx: &Ctx) -> String {
-    let key = esc(&s.key);
-    format!(
-        "<span class=\"cd-qx cd-qcell\" data-q=\"{key}\" role=\"group\" aria-label=\"{key}: answers, not yet in the Document\">{}<span class=\"cd-qbtns\">{}</span></span>",
-        who_html(s),
-        buttons(s, cx, false)
+        "<button type=\"button\" class=\"cd-qx cd-qpill cd-dst-{cls}\" data-q=\"{k}\" aria-controls=\"cd-dpanel\">{k} \u{b7} {} \u{2192}</button>",
+        esc(&text),
+        k = esc(&s.key)
     )
 }
 
@@ -117,113 +127,190 @@ pub fn card_html(s: &Shown, cx: &Ctx) -> String {
     }
     format!(
         "<div class=\"cd-qx cd-qans\" data-q=\"{key}\" role=\"group\" aria-label=\"{key}: choose an answer\"><span class=\"cd-qbtns\">{}</span>{}</div>",
-        buttons(s, cx, false),
+        buttons(s, cx),
         who_html(s)
     )
 }
 
-/// The header's `N of M answered` and **Accept recommended (K)**: N counts the table Questions the
-/// viewer answered or the Version decided; K the undecided ones with a `Recommended` the viewer
-/// has not answered. Empty without table Questions.
+fn table(shown: &[Shown]) -> Vec<&Shown> {
+    shown.iter().filter(|s| s.table).collect()
+}
+
+/// `(answered, total, k)`: N counts the table Questions the viewer answered or the Version
+/// decided; K the undecided ones with a `Recommended` the viewer has not answered.
+fn counts(shown: &[Shown], me: &str) -> (usize, usize, usize) {
+    let t = table(shown);
+    let done = t.iter().filter(|s| s.is_decided() || mine(s, me).is_some()).count();
+    let k = t.iter().filter(|s| !s.is_decided() && s.rec.is_some() && mine(s, me).is_none()).count();
+    (done, t.len(), k)
+}
+
+/// The pill that opens the Decisions panel (`Decisions 1/2`); empty without table Questions.
 pub fn header_html(shown: &[Shown], cx: &Ctx) -> String {
-    let table: Vec<&Shown> = shown.iter().filter(|s| s.table).collect();
-    if table.is_empty() {
+    let (done, total, _) = counts(shown, cx.me);
+    if total == 0 {
         return String::new();
     }
-    let done = table.iter().filter(|s| s.is_decided() || mine(s, cx.me).is_some()).count();
-    let k = table.iter().filter(|s| !s.is_decided() && s.rec.is_some() && mine(s, cx.me).is_none()).count();
-    let accept = if cx.can_answer && k > 0 {
-        format!("<button type=\"button\" class=\"cd-btn cd-sm\" id=\"cd-qaccept\">Accept recommended ({k})</button>")
+    format!(
+        "<button type=\"button\" class=\"cd-chip cd-qopen\" id=\"cd-qopen\" aria-controls=\"cd-dpanel\" aria-expanded=\"false\" title=\"{done} of {total} answered\">Decisions <b id=\"cd-qopen-n\">{done}/{total}</b></button>"
+    )
+}
+
+/// One voter: `@rowan` (`*` when the Answer was given on a Version where the Question read
+/// differently).
+fn voters_html(s: &Shown, o: &str) -> String {
+    s.answers
+        .iter()
+        .filter(|a| a.option == o)
+        .map(|a| format!("<span class=\"cd-dv\">{}</span>", esc(&handle(a))))
+        .collect()
+}
+
+fn notes_html(s: &Shown) -> String {
+    s.answers
+        .iter()
+        .filter_map(|a| {
+            a.note
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .map(|n| format!("<li><b>{}</b> {}</li>", esc(&handle(a)), esc(n)))
+        })
+        .collect()
+}
+
+/// One Option row: the mark (a ring, a check when chosen: never color alone), the id and its
+/// words, its description, `Recommended`, and who chose it.
+fn option_row(s: &Shown, id: &str, text: &str, desc: Option<&str>, cx: &Ctx) -> String {
+    let dis = if cx.can_answer && !s.is_decided() { "" } else { " disabled" };
+    let pressed = mine(s, cx.me) == Some(id);
+    let rec = if s.rec.as_deref() == Some(id) { "<span class=\"cd-drec\">Recommended</span>" } else { "" };
+    let other = id == "other";
+    let lead = if other { String::new() } else { format!("<span class=\"cd-dok\">{}</span> ", esc(id)) };
+    let desc = desc
+        .filter(|d| !d.trim().is_empty())
+        .map(|d| format!("<span class=\"cd-ddesc\">{}</span>", esc(d)))
+        .unwrap_or_default();
+    format!(
+        "<button type=\"button\" class=\"cd-dopt{}\" data-o=\"{}\" aria-pressed=\"{pressed}\"{dis}>\
+           <span class=\"cd-dmark\" aria-hidden=\"true\"></span>\
+           <span class=\"cd-dtext\"><span class=\"cd-dlab\">{lead}<b>{}</b>{rec}</span>{desc}</span>\
+           <span class=\"cd-dvote\">{}</span></button>",
+        if other { " cd-dother" } else { "" },
+        esc(id),
+        esc(text),
+        voters_html(s, id)
+    )
+}
+
+/// One Decision Card.
+fn decision_card(s: &Shown, cx: &Ctx) -> String {
+    let key = esc(&s.key);
+    let (cls, state) = status(s, cx.me);
+    let title = s.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&s.key);
+    let page = s
+        .page
+        .as_deref()
+        .map(|p| {
+            format!(
+                "<button type=\"button\" class=\"cd-dpage\" data-page=\"{}\" title=\"Open {} in the site\">{} \u{2197}</button>",
+                esc(p),
+                esc(p),
+                esc(p.split('#').next().unwrap_or(p))
+            )
+        })
+        .unwrap_or_default();
+    let head = format!(
+        "<span class=\"cd-dkey\">{key}</span><span class=\"cd-dtitle\" id=\"cd-dqt-{key}\">{}</span><span class=\"cd-dstate\">{}</span>",
+        esc(title),
+        esc(&state)
+    );
+    let mut opts = String::new();
+    for o in &s.options {
+        let text = o.text.as_deref().or(o.label.as_deref()).unwrap_or(&o.id);
+        opts.push_str(&option_row(s, &o.id, text, o.desc.as_deref(), cx));
+    }
+    opts.push_str(&option_row(s, "other", "Other\u{2026}", None, cx));
+    let notes = notes_html(s);
+    let notes = format!("<ul class=\"cd-dnotes\"{}>{notes}</ul>", if notes.is_empty() { " hidden" } else { "" });
+    let body = format!(
+        "{}<div class=\"cd-dopts\" role=\"group\" aria-labelledby=\"cd-dqt-{key}\">{opts}</div>{notes}",
+        if page.is_empty() { String::new() } else { format!("<div class=\"cd-dmeta\">{page}</div>") }
+    );
+    if s.is_decided() {
+        return format!(
+            "<details class=\"cd-dcard cd-ddone cd-dst-{cls}\" data-q=\"{key}\" id=\"cd-dq-{key}\"><summary class=\"cd-dch\">{head}</summary>{body}</details>"
+        );
+    }
+    let open = cx.can_answer;
+    let note = if open {
+        format!(
+            "<div class=\"cd-dnote\" hidden><textarea class=\"cd-dnote-in\" maxlength=\"2000\" rows=\"2\" aria-label=\"Note for {key} (Other)\" placeholder=\"What would you choose instead?\">{}</textarea>\
+             <div class=\"cd-dnote-acts\"><button type=\"button\" class=\"cd-btn cd-sm cd-dsave\">Save</button><button type=\"button\" class=\"cd-link cd-dcancel\">Cancel</button></div></div>",
+            esc(my_note(s, cx.me).unwrap_or(""))
+        )
     } else {
         String::new()
     };
-    format!("<span class=\"cd-chip cd-qsum\" id=\"cd-qsum\">{done} of {} answered</span>{accept}", table.len())
+    let discuss = if open {
+        "<div class=\"cd-dacts\"><button type=\"button\" class=\"cd-link cd-ddiscuss\">Discuss in Thread \u{2192}</button></div>"
+    } else {
+        ""
+    };
+    format!(
+        "<section class=\"cd-dcard cd-dst-{cls}\" data-q=\"{key}\" id=\"cd-dq-{key}\" aria-labelledby=\"cd-dqt-{key}\"><div class=\"cd-dch\">{head}</div>{body}{note}{discuss}</section>"
+    )
 }
 
-/// The plain text of a block (tags dropped, the renderer's entities decoded), cut to 80 characters.
-fn block_text(html: &str, b: &Block) -> String {
-    let inner = &html[b.open_end.min(b.close_start)..b.close_start];
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in inner.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
+/// The Decisions panel: a card per table Question and the sticky footer. `hidden` on a
+/// Markdown page (the pills open it); a site shows it as its rail's Decisions tab. Empty
+/// without table Questions.
+pub fn panel_html(shown: &[Shown], cx: &Ctx, hidden: bool) -> String {
+    let t = table(shown);
+    if t.is_empty() {
+        return String::new();
     }
-    let out = out
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&");
-    let flat: String = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut cut: String = flat.chars().take(80).collect();
-    if flat.chars().count() > 80 {
-        cut.push('\u{2026}');
-    }
-    cut
+    let (done, total, k) = counts(shown, cx.me);
+    let cards: String = t.iter().map(|s| decision_card(s, cx)).collect();
+    let accept = if cx.can_answer {
+        format!(
+            "<button type=\"button\" class=\"cd-btn cd-sm cd-dacc\" id=\"cd-qaccept\" aria-keyshortcuts=\"K\"{}>Accept recommended ({k})</button>",
+            if k == 0 { " hidden" } else { "" }
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "<aside class=\"cd-dpanel\" id=\"cd-dpanel\" aria-label=\"Decisions\" tabindex=\"-1\"{}>\
+           <div class=\"cd-dhd\"><h2>Decisions</h2><button type=\"button\" class=\"cd-link cd-dclose\" aria-label=\"Close Decisions\">\u{d7}</button></div>\
+           <div class=\"cd-dlist\">{cards}</div>\
+           <div class=\"cd-dfoot\"><span class=\"cd-qsum\" id=\"cd-qsum\">{done} of {total} answered</span>{accept}</div>\
+         </aside>",
+        if hidden { " hidden" } else { "" }
+    )
 }
 
-/// Where an Option's control goes: just inside its block, at the leading edge (inside a loose
-/// item's first paragraph; inside a row's first cell).
-fn leading_edge(html: &str, blocks: &[Block], i: usize) -> usize {
-    let b = &blocks[i];
-    let first = blocks.iter().skip(i + 1).find(|c| c.parent == Some(i));
-    match first {
-        Some(c) if b.name == "tr" => c.open_end,
-        Some(c) if b.name == "li" && c.name == "p" && html[b.open_end..c.open_start].trim().is_empty() => c.open_end,
-        _ => b.open_end,
-    }
-}
-
-/// Splice every Question's controls into the rendered `html`.
+/// Put each table Question's pill into its `Decided` cell of the rendered `html`.
 pub fn splice(html: &str, shown: &[Shown], cx: &Ctx) -> String {
-    let table: Vec<&Shown> = shown.iter().filter(|s| s.table).collect();
-    if table.is_empty() {
+    let t = table(shown);
+    if t.is_empty() {
         return html.to_string();
     }
     let blocks = scan(html);
-    // (offset, order, piece): pieces at one offset keep the order they were added in.
-    let mut at: Vec<(usize, usize, String)> = Vec::new();
-    for s in &table {
-        if let Some(p) = &s.place {
-            at.push((insertion_point(html.len(), &blocks, p.a), at.len(), row_html(s, cx)));
-        }
-        if !s.is_decided() {
-            for o in &s.options {
-                let Some(p) = &o.place else { continue };
-                let Some(i) = blocks.iter().position(|b| b.a == p.a && b.name == p.block) else { continue };
-                let off = leading_edge(html, &blocks, i);
-                let label = format!("{}: {}", s.key, block_text(html, &blocks[i]));
-                let checked = if mine(s, cx.me) == Some(o.id.as_str()) { " checked" } else { "" };
-                let dis = if cx.can_answer { "" } else { " disabled" };
-                at.push((
-                    off,
-                    at.len(),
-                    format!(
-                        "<input type=\"radio\" class=\"cd-qx cd-qradio\" name=\"cd-q-{k}\" data-q=\"{k}\" data-o=\"{}\" aria-label=\"{}\"{checked}{dis}>",
-                        esc(&o.id),
-                        esc(&label),
-                        k = esc(&s.key)
-                    ),
-                ));
-            }
-            // The decisions table's Decided cell: the row's cells in order, column `cell`.
-            if let (Some(row), Some(cell)) = (s.row, s.cell)
-                && let Some(tr) = blocks.iter().position(|b| b.name == "tr" && b.a == row)
-                && let Some(td) = blocks.iter().enumerate().filter(|(_, b)| b.parent == Some(tr)).nth(cell as usize)
-            {
-                at.push((td.1.close_start, at.len(), cell_html(s, cx)));
-            }
+    let mut at: Vec<(usize, String)> = Vec::new();
+    for s in &t {
+        // The decisions table's Decided cell: the row's cells in order, column `cell`.
+        if let (Some(row), Some(cell)) = (s.row, s.cell)
+            && let Some(tr) = blocks.iter().position(|b| b.name == "tr" && b.a == row)
+            && let Some(td) = blocks.iter().filter(|b| b.parent == Some(tr)).nth(cell as usize)
+        {
+            let sep = if html[td.open_end.min(td.close_start)..td.close_start].trim().is_empty() { "" } else { " " };
+            at.push((td.close_start, format!("{sep}{}", pill_html(s, cx))));
         }
     }
-    at.sort_by_key(|(off, n, _)| (*off, *n));
-    let mut out = String::with_capacity(html.len() + at.iter().map(|x| x.2.len()).sum::<usize>());
+    at.sort_by_key(|(off, _)| *off);
+    let mut out = String::with_capacity(html.len() + at.iter().map(|x| x.1.len()).sum::<usize>());
     let mut last = 0;
-    for (off, _, piece) in &at {
+    for (off, piece) in &at {
         let off = (*off).min(html.len()).max(last);
         out.push_str(&html[last..off]);
         out.push_str(piece);

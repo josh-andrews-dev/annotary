@@ -2035,13 +2035,14 @@ function main() {
       return;
     }
     if (existing) closeEditor(existing);
-    if (p.kind === 'document' || p.kind === 'question') {
+    if (p.kind === 'document' || p.kind === 'question' || p.json) {
       // Questions: a Question's first Comment anchors at its place (the server finds the range).
+      // A site's page or pin (site.js): `p.json` is the Thread's own fields, `p.label` its label.
       var q = p.kind === 'question';
       var dtid = 'new' + (++newSeq);
-      var dcard = composerCard(dtid, '<span class="cd-kind">' + (q ? esc(p.key) : 'whole document') + '</span>', q ? '' : 'cd-doclevel');
+      var dcard = composerCard(dtid, p.label || '<span class="cd-kind">' + (q ? esc(p.key) : 'whole document') + '</span>', q ? '' : p.json ? 'cd-html' : 'cd-doclevel');
       if (q) dcard.setAttribute('data-line', String(p.line));
-      dcard.cdPending = q ? { subject: 'span', question: p.key, line: p.line, done: p.done } : { subject: 'document' };
+      dcard.cdPending = p.json ? { subject: p.json.subject, json: p.json, done: p.done } : q ? { subject: 'span', question: p.key, line: p.line, done: p.done } : { subject: 'document' };
       var dStrip = q ? stripFor(p.line) : docStrip();
       dStrip.appendChild(dcard);
       syncStripHidden(dStrip);
@@ -2136,7 +2137,7 @@ function main() {
     select(tid, false);
     recount();
     scheduleLayout();
-    var bodyJson = p.subject === 'asset' ? { subject: 'asset', ref: p.ref, body: text, version: D.head }
+    var bodyJson = p.json ? Object.assign({ body: text, version: D.head }, p.json) : p.subject === 'asset' ? { subject: 'asset', ref: p.ref, body: text, version: D.head }
       : p.subject === 'document' ? { subject: 'document', body: text, version: D.head }
         : { subject: 'span', range: p.range, question: p.question, body: text, version: D.head };
     var op = beginOp('created', null);

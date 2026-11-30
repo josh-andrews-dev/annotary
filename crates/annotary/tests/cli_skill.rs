@@ -234,3 +234,20 @@ fn the_skill_says_a_decisions_table_is_tappable() {
     }
     assert!(include_str!("../skill/SKILL.md").lines().count() <= 60);
 }
+
+// spec: S54-05
+#[test]
+fn the_skill_says_how_to_push_a_site_and_answer_with_a_note() {
+    let skill = include_str!("../skill/SKILL.md").replace('\n', " ");
+    for needle in [
+        "Markdown Documents and HTML sites",
+        "push FILE.md|DIR/",
+        "--bundle-externals",
+        "--page PATH",
+        "`annotary.questions.json`",
+        "answer DOC KEY OPTION [--note WHY]",
+    ] {
+        assert!(skill.contains(needle), "SKILL.md lacks {needle:?}");
+    }
+    assert!(include_str!("../skill/SKILL.md").lines().count() <= 60);
+}

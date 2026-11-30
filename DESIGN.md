@@ -201,6 +201,32 @@ panels; cards use `--cd-shadow`, a selected card `--cd-shadow-pop` under its rin
   underline, the strike and the glyph carry it, and every mark has a text label for screen readers.
   Unchanged stretches fold into a dashed `details` line ("12 unchanged blocks"); the current change
   wears a 2px accent outline.
+- **Decision Cards (`questions.css`, only on a page with Questions; decided 2026-11-29, D6 Q1):** one
+  component on Markdown and sites. A card is `--cd-card`, 12px radius, `--cd-shadow`: the key in a mono
+  chip, the title (14px, 600), the state as a pill in words (`Needs answer` in the note colors,
+  `Answered: B` in the info colors, `Decided: B` in the positive colors), a site's page chip in
+  `--cd-accent`. Each Option is a full-width row at least 44px tall, one column: an 18px ring that
+  fills with `--cd-accent` and draws a check when chosen (never color alone), the id in mono, the
+  words in 600, `Recommended` as a small uppercase tag in the positive colors, the description in
+  `--cd-muted` on its own line, and who chose it as `@handle` tags in `--cd-sel-bg` / `--cd-sel-ink`;
+  the chosen row takes a 1px accent ring on `--cd-sel-bg`. **Other…** opens a `--cd-field` note
+  inside the card; saved notes list under the rows with a `--cd-line` rule. A decided card is a
+  closed `details`. The panel's footer is sticky: `N of M answered` and **Accept recommended (K)**
+  filled `--cd-primary`. On a Markdown page the panel takes the margin column from 850px (sticky
+  under the header, over the cards) and is a bottom sheet below it; the decisions table keeps its
+  prose and gains one quiet pill per row (`D2 · Needs answer →`, the state's colors, 12px 600).
+- **Site workbench (`site.css`, only on a site's pages; decided 2026-11-29, D5 A):** the header
+  as on a Markdown page (48px), then the site bar (44px, `--cd-bg`, a `--cd-line` rule): the Page
+  Switcher (a `.cd-btn` with the page in mono and `N of M`, its menu a `.cd-menu` listing each page
+  with its open Threads and Decisions), segmented controls (`.cd-seg`: a `--cd-soft` track, the
+  pressed segment raised on `--cd-card`, bold, `--cd-shadow`) for `Interact | Comment` and
+  `Desktop | Phone`, the Decisions pill and the Threads toggle (`--cd-sel-bg` while the rail shows).
+  The stage is `--cd-soft`; the site's frame fills it, or at Phone a 390px frame with a 22px radius
+  and `--cd-shadow-pop`. The rail is 360px on `--cd-bg` with a `--cd-line` rule: two tabs
+  (`.cd-tab`, the selected one raised like a segment), the page filter, the add buttons and the
+  Thread cards as in layout A. Below 900px the rail is a sheet under the frame (14px top radius).
+  The pins in the frame are the bridge's own (`#2f6fdf` badges in a closed shadow root), the same in
+  both themes because they sit on the site's colors.
 
 ## Member settings: decisions from the mock rounds
 
@@ -299,7 +325,9 @@ recommendation.
 Keyboard shortcuts setting turns the single keys off (the help hides their rows); the Send key
 setting makes `↩` a newline in a reply and `⌘↩` post it. The composer and the edit box post with
 `⌘↩` under both. On the Compare page `j` / `k` step to the next / previous change (the same keys,
-the same meaning: next and previous item), and Keyboard shortcuts Off turns them off too.
+the same meaning: next and previous item), and Keyboard shortcuts Off turns them off too. On a
+site's page `i` / `c` switch Interact and Comment, `]` hides and shows the rail (`[` stays the older
+Version), and `esc` leaves Comment mode. In the Decisions panel `k` is Accept recommended.
 
 ## Times
 

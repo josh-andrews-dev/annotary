@@ -1,0 +1,79 @@
+/* The site review workbench (ADR 0003, docs/dev/sites.md): only on a site's Document and Compare
+   pages, never the list or a Markdown page. The site bar, the sandboxed frame on its stage, and
+   the rail (Threads and Decisions); from 900px the rail is a 360px column, below it a sheet under
+   the frame. Colors are DESIGN.md's tokens, so both themes follow. */
+.cd-sitepage{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.cd-sitepage>.cd-hdr{min-height:48px;padding-top:6px;padding-bottom:6px;flex:none}
+.cd-sitepage>.cd-banner{flex:none}
+.cd-wb{flex:1;min-height:0;display:flex;flex-direction:column}
+.cd-wbbar{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 12px;min-height:44px;border-bottom:1px solid var(--cd-line);background:var(--cd-bg);font-size:13px}
+.cd-wbbar .cd-btn,.cd-wbbar .cd-chip{min-height:30px}
+.cd-wbbar b{font-weight:600}
+/* a segmented control: the pressed segment is raised and bold, never color alone */
+.cd-seg{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--cd-line);border-radius:8px;background:var(--cd-soft)}
+.cd-seg button{border:0;background:transparent;color:var(--cd-muted);font:inherit;font-size:13px;border-radius:6px;padding:3px 10px;min-height:28px;cursor:pointer}
+.cd-seg button:hover:not(:disabled){color:var(--cd-fg)}
+.cd-seg button[aria-pressed="true"]{background:var(--cd-card);color:var(--cd-fg);font-weight:600;box-shadow:var(--cd-shadow)}
+.cd-seg button:disabled{cursor:default;opacity:.55}
+.cd-pgsw{position:relative;display:inline-flex}
+.cd-pgbtn{display:inline-flex;align-items:center;gap:8px;max-width:min(320px,52vw)}
+.cd-pgbtn::after{content:"\25BE";color:var(--cd-muted);font-size:11px}
+.cd-pgname{font-family:var(--cd-mono);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-pgpos{color:var(--cd-muted);font-size:12px;white-space:nowrap}
+.cd-pgmenu{left:0;right:auto;max-height:min(60vh,420px);overflow:auto}
+.cd-pgitem{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.cd-pgitem[aria-checked="true"]{background:var(--cd-sel-bg);color:var(--cd-sel-ink);font-weight:600}
+.cd-pgc{color:var(--cd-muted);font-size:12px;font-weight:400}
+.cd-route{color:var(--cd-muted);font-size:12px}
+.cd-route[hidden],.cd-wbempty[hidden],.cd-wbthreads[hidden]{display:none}
+.cd-railbtn[aria-expanded="true"]{background:var(--cd-sel-bg);color:var(--cd-sel-ink);border-color:var(--cd-info-line)}
+.cd-wbmain{flex:1;min-height:0;display:flex}
+.cd-wbstage{flex:1;min-width:0;display:flex;overflow:auto;background:var(--cd-soft)}
+.cd-wbcanvas{flex:1;display:flex;min-width:0}
+.cd-site-frame{display:block;width:100%;height:100%;min-height:320px;border:0;background:#fff}
+/* Phone: a 390px frame in the middle of the stage */
+.cd-wb-phone .cd-wbcanvas{flex:none;width:390px;margin:16px auto;border:1px solid var(--cd-line);border-radius:22px;overflow:hidden;box-shadow:var(--cd-shadow-pop)}
+.cd-wbrail{width:360px;flex:none;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--cd-line);background:var(--cd-bg)}
+.cd-wb.cd-wb-norail .cd-wbrail{display:none}
+.cd-tabs{flex:none;display:flex;gap:4px;padding:8px 12px;border-bottom:1px solid var(--cd-line)}
+.cd-tab{flex:1;min-height:32px;border:1px solid transparent;border-radius:8px;background:var(--cd-soft);color:var(--cd-muted);font:inherit;font-size:13px;cursor:pointer}
+.cd-tab[aria-selected="true"]{background:var(--cd-card);color:var(--cd-fg);border-color:var(--cd-line);font-weight:600;box-shadow:var(--cd-shadow)}
+.cd-wbthreads{flex:1;min-height:0;overflow:auto;padding:10px 12px 16px}
+.cd-wbfilter,.cd-wbadd{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.cd-wbempty{color:var(--cd-muted);font-size:13px;margin:8px 2px}
+.cd-sitepage .cd-dpanel{flex:1;min-height:0}
+/* the Thread cards, in the rail's one list (app.css places them in a margin on a Markdown page) */
+.cd-sitepage .cd-doc{max-width:none;margin:0;padding:0;font-size:13px;line-height:1.5;min-height:0!important}
+.cd-sitepage .cd-strip{position:static!important;top:auto!important;left:auto;width:auto;margin:0 0 8px;border-left:0;padding-left:0}
+.cd-sitepage .cd-strip-doc>.cd-strip-h{display:none}
+.cd-sitepage .cd-strip.cd-tied::before,.cd-sitepage .cd-strip.cd-tied::after{display:none}
+.cd-sitepage .cd-thread.cd-offpage{display:none}
+.cd-sitepage .cd-thread[data-page]>.cd-row{cursor:pointer}
+@container cd (max-width: 899.98px){
+  .cd-sitepage{height:auto;overflow:visible}
+  .cd-wbmain{flex-direction:column}
+  .cd-wbstage{flex:none;height:72vh}
+  .cd-wbrail{display:none;width:auto;border-left:0;border-top:1px solid var(--cd-line);border-radius:14px 14px 0 0;
+    position:sticky;bottom:0;z-index:4;max-height:70vh;box-shadow:0 -8px 24px rgba(0,0,0,.14)}
+  .cd-wb.cd-wb-sheet .cd-wbrail{display:flex}
+  .cd-wb-phone .cd-wbcanvas{width:min(390px,calc(100% - 16px));margin:8px auto}
+  .cd-wsw{display:none}
+}
+
+/* ---------- Compare Versions of a site: the files that changed, then the pages side by side ---------- */
+/* the pages need the room the article's reading width would take from them */
+.cd-dxdoc:has(.cd-dxsite){max-width:none;margin:0;padding-left:0;padding-right:0}
+.cd-dx-files{max-width:72ch;margin:0 auto;padding:0 16px}
+.cd-dxsite{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:0 16px 24px}
+.cd-dxpagebar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px;font-size:13px}
+.cd-dxpagebar select{font:inherit;font-size:13px;padding:3px 8px;border:1px solid var(--cd-line);border-radius:8px;background:var(--cd-card);color:var(--cd-fg)}
+.cd-dxside{display:flex;flex-direction:column;min-width:0;border:1px solid var(--cd-line);border-radius:10px;overflow:hidden;background:var(--cd-card)}
+.cd-dxside>h3{margin:0;padding:6px 10px;font-size:12px;font-weight:600;color:var(--cd-muted);border-bottom:1px solid var(--cd-line);background:var(--cd-soft)}
+.cd-dxside .cd-site-frame{height:70vh}
+.cd-dxside .cd-site-frame[hidden]{display:none}
+.cd-dxgone{padding:24px 12px;color:var(--cd-muted);font-size:13px;text-align:center}
+.cd-dxgone[hidden]{display:none}
+@container cd (max-width: 849.98px){
+  .cd-dxsite{grid-template-columns:minmax(0,1fr)}
+  .cd-dxside .cd-site-frame{height:60vh}
+}

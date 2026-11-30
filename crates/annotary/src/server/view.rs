@@ -185,9 +185,35 @@ fn occ_before(md: &str, starts: &[usize], r: &Range, exact: &str) -> Option<u32>
     Some(n)
 }
 
-/// The `#cd-data` entry of a Thread (what the script needs to highlight and place it).
+/// ADR 0003: where an HTML Thread is on its site, as the viewed Version places it (its current
+/// placement, else the original one).
+fn html_target(t: &ThreadView) -> Option<&annotary_sidecar::Placement> {
+    if !matches!(t.subject, ThreadSubject::HtmlPin | ThreadSubject::HtmlPage) {
+        return None;
+    }
+    let a = t.anchor.as_ref()?;
+    Some(if a.current.path.is_some() { &a.current } else { &a.original })
+}
+
+/// The `#cd-data` entry of a Thread (what the script needs to highlight and place it). A site's
+/// Thread adds its `page` and, for a pin, what the site bar sends the bridge (`route`,
+/// `selector`, `pq`: the quote's exact text).
 fn item_json(i: &Item) -> Value {
     let a = i.t.anchor.as_ref();
+    let mut v = item_json_base(i, a);
+    if let Some(p) = html_target(i.t) {
+        let orig = a.map(|a| &a.original);
+        v["page"] = json!(p.path.clone().or_else(|| orig.and_then(|o| o.path.clone())));
+        if i.t.subject == ThreadSubject::HtmlPin {
+            v["route"] = json!(p.route.clone().or_else(|| orig.and_then(|o| o.route.clone())));
+            v["selector"] = json!(p.selector.clone().or_else(|| orig.and_then(|o| o.selector.clone())));
+            v["pq"] = json!(p.quote.as_ref().or(orig.and_then(|o| o.quote.as_ref())).map(|q| q.exact.clone()));
+        }
+    }
+    v
+}
+
+fn item_json_base(i: &Item, a: Option<&annotary_sidecar::Anchor>) -> Value {
     json!({
         "id": i.t.id,
         "subject": i.t.subject.as_str(),
@@ -233,17 +259,103 @@ impl Viewer<'_> {
     }
 }
 
-/// The frame a site Version is shown in: a fresh content session's review URL, sandboxed
+/// The frame a site Version is shown in: a content session's review URL `src`, sandboxed
 /// `allow-scripts allow-forms` (never `allow-same-origin`: the page keeps an opaque origin even
 /// where the content shares this host).
-pub fn site_frame(st: &AppState, auth: &Auth, doc: &annotary_store::DocumentView, n: u32) -> Result<String, ApiError> {
-    let s = super::sandbox::open_session(st, auth, doc, Some(n))?;
-    let src = s["review_entry_url"].as_str().unwrap_or("");
-    Ok(format!(
-        "<div class=\"cd-site\" data-l=\"1\"><iframe class=\"cd-site-frame\" sandbox=\"{SITE_SANDBOX}\" src=\"{}\" title=\"{}\" referrerpolicy=\"no-referrer\" style=\"display:block;width:100%;height:80vh;border:0\"></iframe></div>",
+pub fn site_frame(src: &str, title: &str, id: &str) -> String {
+    format!(
+        "<iframe class=\"cd-site-frame\" id=\"{id}\" sandbox=\"{SITE_SANDBOX}\" src=\"{}\" title=\"{}\" referrerpolicy=\"no-referrer\"></iframe>",
         esc(src),
-        esc(&doc.head.name)
-    ))
+        esc(title)
+    )
+}
+
+/// What the site workbench shows besides its frame.
+struct Bench<'a> {
+    /// The content session (`sandbox::session_json`).
+    session: &'a Value,
+    pages: &'a [String],
+    entry: &'a str,
+    name: &'a str,
+    /// The Thread cards (the rail's list).
+    threads: &'a str,
+    /// The Decisions panel (`qview::panel_html`), empty without table Questions.
+    decisions: &'a str,
+    /// The Decisions pill (`qview::header_html`).
+    qpill: &'a str,
+    /// `(answered, total)` of the table Questions.
+    qcount: (usize, usize),
+    /// Head, live, `comment`: Comment mode and the add buttons work.
+    can_pin: bool,
+    open: usize,
+}
+
+/// The site review workbench (ADR 0003, D5 A): the site bar (Page Switcher, Interact | Comment,
+/// Desktop | Phone, the Decisions pill, the rail toggle), the sandboxed frame, and the rail with
+/// its Threads and Decisions tabs. `ui/site.js` drives it; the Threads are the cards
+/// `thread_card` draws, in `#cd-doc` as on a Markdown page, so `app.js` keeps them live.
+fn site_workbench(b: &Bench) -> String {
+    let n = b.pages.len();
+    let at = b.pages.iter().position(|p| p == b.entry).map_or(1, |k| k + 1);
+    let items: String = b
+        .pages
+        .iter()
+        .map(|p| {
+            format!(
+                "<button type=\"button\" class=\"cd-mi cd-pgitem\" role=\"menuitemradio\" aria-checked=\"{}\" data-page=\"{}\"><code>{}</code><span class=\"cd-pgc\"></span></button>",
+                p == b.entry,
+                esc(p),
+                esc(p)
+            )
+        })
+        .collect();
+    let dis = if b.can_pin { "" } else { " disabled title=\"Switch to the latest Version to comment\"" };
+    let add = if b.can_pin {
+        "<div class=\"cd-wbadd\"><button type=\"button\" class=\"cd-btn cd-sm\" id=\"cd-addpage\">+ Comment on page</button><button type=\"button\" class=\"cd-btn cd-sm\" id=\"cd-addsite\">+ Comment on site</button></div>"
+    } else {
+        ""
+    };
+    let dtab = if b.decisions.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<button type=\"button\" role=\"tab\" class=\"cd-tab\" id=\"cd-tab-dec\" aria-controls=\"cd-dpanel\" aria-selected=\"false\" tabindex=\"-1\">Decisions (<span id=\"cd-tabn-d\">{}/{}</span>)</button>",
+            b.qcount.0, b.qcount.1
+        )
+    };
+    format!(
+        "<div class=\"cd-wb\" id=\"cd-wb\">\
+           <div class=\"cd-wbbar\" id=\"cd-wbbar\">\
+             <span class=\"cd-pgsw\"><button type=\"button\" class=\"cd-btn cd-pgbtn\" id=\"cd-pgbtn\" aria-haspopup=\"menu\" aria-expanded=\"false\" aria-controls=\"cd-pgmenu\" title=\"Pages\">\
+               <code class=\"cd-pgname\" id=\"cd-pgname\">{entry}</code><span class=\"cd-pgpos\" id=\"cd-pgpos\">{at} of {n}</span></button>\
+               <div class=\"cd-menu cd-pgmenu\" id=\"cd-pgmenu\" role=\"menu\" aria-label=\"Pages\" hidden>{items}</div></span>\
+             <code class=\"cd-route\" id=\"cd-route\" hidden></code>\
+             <span class=\"cd-seg\" role=\"group\" aria-label=\"Mode\"><button type=\"button\" data-mode=\"interact\" aria-pressed=\"true\" aria-keyshortcuts=\"I\">Interact</button><button type=\"button\" data-mode=\"comment\" aria-pressed=\"false\" aria-keyshortcuts=\"C\"{dis}>Comment</button></span>\
+             <span class=\"cd-grow\"></span>\
+             <span class=\"cd-seg cd-wsw\" role=\"group\" aria-label=\"Preview width\"><button type=\"button\" data-width=\"desktop\" aria-pressed=\"true\">Desktop</button><button type=\"button\" data-width=\"phone\" aria-pressed=\"false\">Phone</button></span>\
+             {qpill}\
+             <button type=\"button\" class=\"cd-btn cd-railbtn\" id=\"cd-railbtn\" aria-controls=\"cd-wbrail\" aria-expanded=\"true\" aria-keyshortcuts=\"]\">Threads <b id=\"cd-railn\">{open}</b></button>\
+           </div>\
+           <div class=\"cd-wbmain\">\
+             <div class=\"cd-wbstage\" id=\"cd-wbstage\"><div class=\"cd-wbcanvas\">{frame}</div></div>\
+             <aside class=\"cd-wbrail\" id=\"cd-wbrail\" aria-label=\"Threads and Decisions\">\
+               <div class=\"cd-tabs\" role=\"tablist\"><button type=\"button\" role=\"tab\" class=\"cd-tab\" id=\"cd-tab-threads\" aria-controls=\"cd-wbthreads\" aria-selected=\"true\">Threads (<span id=\"cd-tabn-t\">{open}</span>)</button>{dtab}</div>\
+               <div class=\"cd-wbthreads\" id=\"cd-wbthreads\" role=\"tabpanel\" aria-labelledby=\"cd-tab-threads\">\
+                 <div class=\"cd-wbfilter\"><span class=\"cd-seg\" role=\"group\" aria-label=\"Show Threads\"><button type=\"button\" data-scope=\"page\" aria-pressed=\"true\">This page</button><button type=\"button\" data-scope=\"all\" aria-pressed=\"false\">All pages (<span id=\"cd-alln\">{open}</span>)</button></span></div>\
+                 {add}\
+                 <div class=\"cd-doc cd-wblist\" id=\"cd-doc\">{threads}</div>\
+                 <p class=\"cd-wbempty\" id=\"cd-wbempty\" hidden>No open Threads on this page.</p>\
+               </div>{decisions}\
+             </aside>\
+           </div>\
+         </div>",
+        entry = esc(b.entry),
+        qpill = b.qpill,
+        open = b.open,
+        frame = site_frame(b.session["review_entry_url"].as_str().unwrap_or(""), b.name, "cd-site-frame"),
+        threads = b.threads,
+        decisions = b.decisions,
+    )
 }
 
 /// The `sandbox` attribute of a site frame.
@@ -266,10 +378,12 @@ fn render_page(
         .iter()
         .find(|x| x.number == number)
         .ok_or_else(|| ApiError::not_found(format!("Document {} has no v{number}", doc.id)))?;
-    // ADR 0003: a site shows its pages in a sandboxed frame on the content origin (M2's plain
-    // view; the review workbench builds on it).
-    let html = if doc.kind == annotary_store::DocKind::Site {
-        site_frame(st, auth, &doc, number)?
+    // ADR 0003: a site shows its pages in a sandboxed frame on the content origin, in the review
+    // workbench (`site_workbench`); it has no Markdown render.
+    let site = doc.kind == annotary_store::DocKind::Site;
+    let session = if site { Some(super::sandbox::open_session(st, auth, &doc, Some(number))?) } else { None };
+    let html = if site {
+        String::new()
     } else {
         let (html, _, _) = ensure_html(st, &auth.0.member_id, v)?;
         String::from_utf8_lossy(&html).into_owned()
@@ -370,11 +484,26 @@ fn render_page(
             orphaned_items.iter().map(|i| card(i)).collect::<String>()
         )
     });
-    let html = ui::asset_links_blank(&html);
-    // M3: an embed render's media go through the embedder (`embed.rs`); the cards are unchanged.
-    let html = if prefs.embed { super::embed::media(&html, &super::embed::sizes(&v.manifest)) } else { html };
-    let html = super::qview::splice(&html, &shown, &qcx);
-    let body_html = splice::splice(&html, head_strip.as_deref(), &strips, tail.as_deref());
+    let body_html = if site {
+        // A site's Threads are one list in the rail (no source lines), the orphaned ones last.
+        let live: Vec<&Item> = items.iter().filter(|i| !i.orphaned()).collect();
+        let list = if live.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<div class=\"cd-strip cd-strip-doc{}\"><div class=\"cd-strip-h\">Threads</div>{}</div>",
+                if live.iter().all(|i| i.resolved) { " cd-all-resolved" } else { "" },
+                live.iter().map(|i| card(i)).collect::<String>()
+            )
+        };
+        format!("{list}{}", tail.as_deref().unwrap_or(""))
+    } else {
+        let html = ui::asset_links_blank(&html);
+        // M3: an embed render's media go through the embedder (`embed.rs`); the cards are unchanged.
+        let html = if prefs.embed { super::embed::media(&html, &super::embed::sizes(&v.manifest)) } else { html };
+        let html = super::qview::splice(&html, &shown, &qcx);
+        splice::splice(&html, head_strip.as_deref(), &strips, tail.as_deref())
+    };
 
     // ---- header pieces ----
     let same_chip =
@@ -480,8 +609,9 @@ fn render_page(
         vault = esc(&doc.vault_name),
         name = esc(&v.name),
         id = esc(&doc.id),
-        help = help_html(&prefs.send_key),
-        qhead = super::qview::header_html(&shown, &qcx),
+        help = help_html(&prefs.send_key, site),
+        // a site's Decisions pill is on its site bar
+        qhead = if site { String::new() } else { super::qview::header_html(&shown, &qcx) },
         resolved_checked = if prefs.show_resolved { " checked" } else { "" },
         // ticket 18; not in an embed render (`embed.rs`): the frame cannot leave for the app
         open_app = if prefs.embed {
@@ -550,19 +680,51 @@ fn render_page(
     if !shown.is_empty() {
         data["questions"] = json!(shown.iter().map(super::questions::shown_json).collect::<Vec<_>>());
     }
+    let main = match &session {
+        Some(s) => {
+            let pages = annotary_store::site::pages(&v.manifest);
+            let entry = v.entry_path.clone().unwrap_or_else(|| annotary_store::site::ENTRY_DEFAULT.into());
+            // What `ui/site.js` needs: the pages, the entry and the session it renews.
+            data["site"] = json!({
+                "pages": pages,
+                "entry": entry,
+                "base_url": s["base_url"],
+                "expires_at": s["expires_at"],
+            });
+            let tq: Vec<&super::questions::Shown> = shown.iter().filter(|q| q.table).collect();
+            let done =
+                tq.iter().filter(|q| q.is_decided() || q.answers.iter().any(|a| a.handle == auth.0.handle)).count();
+            site_workbench(&Bench {
+                session: s,
+                pages: &pages,
+                entry: &entry,
+                name: &v.name,
+                threads: &body_html,
+                decisions: &super::qview::panel_html(&shown, &qcx, true),
+                qpill: &super::qview::header_html(&shown, &qcx),
+                qcount: (done, tq.len()),
+                can_pin: number == head && can_comment,
+                open,
+            })
+        }
+        None => format!(
+            "<main class=\"cd-layout\"><article class=\"cd-doc\" id=\"cd-doc\">{body_html}</article>{}</main>",
+            super::qview::panel_html(&shown, &qcx, true)
+        ),
+    };
     let body = format!(
-        "<div {} id=\"cd-app\" data-doc=\"{}\" data-version=\"{number}\" data-head=\"{head}\">{header}\
-         <main class=\"cd-layout\"><article class=\"cd-doc\" id=\"cd-doc\">{body_html}</article></main></div>\
+        "<div {} id=\"cd-app\" data-doc=\"{}\" data-version=\"{number}\" data-head=\"{head}\">{header}{main}</div>\
          <script type=\"application/json\" id=\"cd-data\">{}</script>",
-        prefs.app_attrs("cd-docpage"),
+        prefs.app_attrs(if site { "cd-docpage cd-sitepage" } else { "cd-docpage" }),
         esc(&doc.id),
         ui::json_for_script(&data)
     );
     let title =
         if number == head { format!("{} — annotary", v.name) } else { format!("{} v{number} — annotary", v.name) };
-    // Questions: their styles and script only on a page that shows one.
+    // Questions: their styles and script only on a page that shows one; a site's only on a site.
     let (qcss, qjs) = if shown.is_empty() { ("", "") } else { (ui::QUESTIONS_CSS, ui::QUESTIONS_JS) };
-    Ok(ui::page_for_ex(&prefs, &title, &body, qcss, qjs))
+    let (scss, sjs) = if site { (ui::SITE_CSS, ui::SITE_JS) } else { ("", "") };
+    Ok(ui::page_for_ex(&prefs, &title, &body, &format!("{qcss}{scss}"), &format!("{sjs}{qjs}")))
 }
 
 /// The header's More menu (`#cd-docmenubtn` opens `#cd-docmenu`): Copy link (a live Document), Comment
@@ -606,9 +768,21 @@ const HELP_HTML: &str = "<div class=\"cd-panel cd-help\" id=\"cd-help\" hidden><
 <tr class=\"cd-k1\"><td><kbd>?</kbd></td><td>this help</td></tr>\
 </table></div>";
 
-/// [`HELP_HTML`] with the Send key's chord for a reply.
-fn help_html(send_key: &str) -> String {
-    HELP_HTML.replace("{SEND}", if send_key == "mod_enter" { "\u{2318}\u{21A9}" } else { "\u{21A9}" })
+/// [`HELP_HTML`] with the Send key's chord for a reply. A site's page swaps the selection and
+/// Version rows for its own keys (`ui/site.js`).
+fn help_html(send_key: &str, site: bool) -> String {
+    let h = HELP_HTML.replace("{SEND}", if send_key == "mod_enter" { "\u{2318}\u{21A9}" } else { "\u{21A9}" });
+    if !site {
+        return h;
+    }
+    h.replace(
+        "<tr class=\"cd-k1\"><td><kbd>c</kbd></td><td>comment on the selection (head only)</td></tr>",
+        "<tr class=\"cd-k1\"><td><kbd>i</kbd> <kbd>c</kbd></td><td>Interact / Comment on the site (latest Version only)</td></tr>",
+    )
+    .replace(
+        "<tr class=\"cd-k1\"><td><kbd>[</kbd> <kbd>]</kbd></td><td>older / newer Version</td></tr>",
+        "<tr class=\"cd-k1\"><td><kbd>[</kbd></td><td>older Version</td></tr><tr class=\"cd-k1\"><td><kbd>]</kbd></td><td>show / hide the Threads rail</td></tr>",
+    )
 }
 
 /// One button per available Action, colored by intent (head only).
@@ -829,7 +1003,7 @@ fn thread_card(it: &Item, viewer: &Viewer, version: u32) -> String {
     }
     // ---- end ticket 11 ----
     format!(
-        "<article class=\"{classes}\" data-t=\"{id}\" id=\"cd-{id}\"{line}>\
+        "<article class=\"{classes}\" data-t=\"{id}\" id=\"cd-{id}\"{line}{page}>\
            <div class=\"cd-row\"><span class=\"cd-dot\" title=\"{state}\"></span><div class=\"cd-main\">\
              <div class=\"cd-quote\">{label}</div>\
              <div class=\"cd-snip\"><b>{author}</b> {snip}</div>\
@@ -838,6 +1012,11 @@ fn thread_card(it: &Item, viewer: &Viewer, version: u32) -> String {
          </article>",
         id = esc(&t.id),
         line = it.line.map(|l| format!(" data-line=\"{l}\"")).unwrap_or_default(),
+        // ADR 0003: the site page a Thread is on (the site bar filters and jumps by it)
+        page = html_target(t)
+            .and_then(|p| p.path.as_deref())
+            .map(|p| format!(" data-page=\"{}\"", esc(p)))
+            .unwrap_or_default(),
         state = if it.resolved { "resolved" } else { "open" },
         label = label_html(it, version),
         author = esc(&viewer.member(&t.root.author_handle).name),
