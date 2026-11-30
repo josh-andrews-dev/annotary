@@ -120,7 +120,7 @@ fn content_source(st: &AppState, headers: &HeaderMap, token: &str) -> String {
         .filter(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || "-.:[]".contains(c)));
     match host {
         Some(h) => format!("{h}/s/{token}/"),
-        None => "'self'".to_string(),
+        None => "'none'".to_string(),
     }
 }
 

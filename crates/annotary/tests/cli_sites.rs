@@ -151,6 +151,13 @@ fn a_site_folder_pushes_comments_and_pulls_back() {
     code(run(&ts, home.path(), work.path(), &["pull", &id, "--version", "1", "--out", out.to_str().unwrap()]), 0);
     assert_eq!(std::fs::read_to_string(out.join("landing/about.html")).unwrap(), ABOUT);
     assert_eq!(std::fs::read_to_string(out.join("landing/annotary.questions.json")).unwrap(), QS);
+    // Pulling the head there removes the page v2 deleted (and leaves an untracked file alone).
+    std::fs::write(out.join("landing/notes.txt"), "mine").unwrap();
+    let (_, se) =
+        code(run(&ts, home.path(), work.path(), &["pull", &id, "--out", out.to_str().unwrap(), "--force"]), 0);
+    assert!(se.contains(", 1 removed"), "{se}");
+    assert!(!out.join("landing/about.html").exists());
+    assert!(out.join("landing/notes.txt").exists());
 }
 
 // spec: S51-02, S51-12

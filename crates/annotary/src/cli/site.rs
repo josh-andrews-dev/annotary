@@ -624,7 +624,16 @@ pub fn bundle(files: &mut [SiteFile], fetch: &Fetch) -> CliResult<Bundled> {
         if is_text(&f.path).is_none() {
             continue;
         }
-        let pairs: Vec<(String, String)> = out.map.iter().map(|(u, p)| (u.clone(), relative(&f.path, p))).collect();
+        let html = is_text(&f.path) == Some(true);
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for (u, p) in &out.map {
+            let rel = relative(&f.path, p);
+            // A page writes `&` in an attribute as `&amp;` (the refs were read decoded).
+            if html && u.contains('&') {
+                pairs.push((u.replace('&', "&amp;"), rel.clone()));
+            }
+            pairs.push((u.clone(), rel));
+        }
         let text = String::from_utf8_lossy(&f.bytes);
         let new = replace_all(&text, &pairs);
         if new != text {
@@ -987,6 +996,24 @@ pub fn pull(
     }
 
     let sc_text = api.get_bytes(&format!("/api/v1/docs/{id}/sidecar?version={n}"))?;
+    // Files the folder's last pull or push had that this Version does not: removed (only those the
+    // Sidecar of this Document tracked; anything else in the folder is left alone).
+    let mut removed = 0usize;
+    if let Ok(Some(b)) = read_binding(&sc_path).map_err(|_| ())
+        && b.id == id
+    {
+        for (r, _) in &b.base_assets {
+            if planned.iter().any(|(p, _)| p == r) || annotary_store::site::check_site_path(r).is_err() {
+                continue;
+            }
+            let path = root.join(Path::new(r));
+            if path.is_file() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| CliError::usage(format!("cannot remove {}: {e}", path.display())))?;
+                removed += 1;
+            }
+        }
+    }
     let mut written = 0usize;
     let mut unchanged = 0usize;
     for (r, bytes) in &planned {
@@ -1009,10 +1036,11 @@ pub fn pull(
     let threads = sc.as_ref().map(|s| s.threads.len()).unwrap_or(0);
     let s = |k: usize| if k == 1 { "" } else { "s" };
     ctx.out.note(&format!(
-        "pull: {threads} thread{}, {} file{}; {written} written, {unchanged} unchanged",
+        "pull: {threads} thread{}, {} file{}; {written} written, {unchanged} unchanged{}",
         s(threads),
         planned.len(),
-        s(planned.len())
+        s(planned.len()),
+        if removed > 0 { format!(", {removed} removed") } else { String::new() }
     ));
     if filled > 0 {
         ctx.out.note(&format!(
@@ -1146,6 +1174,18 @@ mod tests {
         let vendored = b.added.iter().find(|f| &f.path == css).unwrap();
         let v = String::from_utf8(vendored.bytes.clone()).unwrap();
         assert!(v.contains("url(") && !v.contains("fonts/f.woff2") && v.contains(".woff2"), "{v}");
+        // A page writes a multi-parameter URL with `&amp;`: the rewrite still finds it.
+        let mut amp = vec![SiteFile {
+            path: "index.html".into(),
+            bytes: br#"<link rel=stylesheet href="https://fonts.example.com/css?family=A&amp;display=swap">"#.to_vec(),
+        }];
+        let b = bundle(&mut amp, &|u: &str| {
+            assert_eq!(u, "https://fonts.example.com/css?family=A&display=swap");
+            Ok((b"a{}".to_vec(), Some("text/css".into())))
+        })
+        .unwrap();
+        let page = String::from_utf8(amp[0].bytes.clone()).unwrap();
+        assert!(!page.contains("fonts.example.com") && page.contains(&b.added[0].path), "{page}");
         // A file larger than the cap or a refused address stops the push.
         let mut again =
             vec![SiteFile { path: "index.html".into(), bytes: b"<img src=\"http://10.9.8.6/a.png\">".to_vec() }];

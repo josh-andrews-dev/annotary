@@ -30,7 +30,8 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   Answers must be in `annotary.questions.json` (`questions::recorded_site`).
 - **Pull** (`site::pull`): `<out>/<name>/` + `<out>/<name>.annotary`; local edits = the folder's
   files differ from the Sidecar's base manifest (and from what would be written); `--force`
-  overwrites; files already right are left alone; the head's questions file gets its Answers.
+  overwrites; files already right are left alone; files the Sidecar of this Document tracked that the
+  Version no longer has are removed (`, N removed`); the head's questions file gets its Answers.
 - **Content sessions:** `POST /api/v1/docs/{id}/content-session {version?}` (`read`) →
   `{token, doc, version, entry_path, base_url, entry_url, review_entry_url, expires_at,
   sandbox_url}`; 32 base62 characters, `sha256` in `content_sessions`, 15 minutes; checked on
@@ -65,6 +66,11 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   hold the path (`PageNotOnHead` → 409 `page_not_on_head` + `pages[]`). Re-anchoring:
   [reanchoring.md](reanchoring.md). CLI anchor cell `page PATH` / `vN:PATH "quote"`, `--json`
   `anchor {version, page, status, route?, selector?, tag_name?, text?, point?, quote?}`.
+- **No render:** `GET …/versions/{n}/html` and `POST …/rerender` answer 409 `not_markdown` for a
+  site, and `POST /api/v1/rerender` skips sites. A Question's `page` is a site path
+  (`is_site_page`: no scheme, query or `_annotary/`), checked again when stored JSON is read.
+- **Shutdown:** `run_with` raises the shutdown flag whenever the main listener ends and gives the
+  sandbox listener what is left of `DRAIN_MAX` since the signal, then aborts it.
 - **The page:** `/d/{id}` of a site shows `site_frame`: a fresh session's `review_entry_url` in
   `<iframe sandbox="allow-scripts allow-forms">`. Compare lists added, removed and changed files.
   The list page is unchanged. The review workbench is a later change.

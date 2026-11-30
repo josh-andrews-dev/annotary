@@ -258,8 +258,12 @@ pub async fn run_with(
     // already closed by then and `server.json` is removed either way.
     let (fired_tx, fired_rx) = tokio::sync::oneshot::channel::<()>();
     let on_signal = state.clone();
+    // ADR 0003: when the signal fired, so the sandbox listener drains within the same DRAIN_MAX.
+    let fired_at: Arc<std::sync::Mutex<Option<tokio::time::Instant>>> = Arc::default();
+    let fired_at_set = fired_at.clone();
     let graceful = async move {
         shutdown.await;
+        *fired_at_set.lock().unwrap_or_else(|e| e.into_inner()) = Some(tokio::time::Instant::now());
         on_signal.begin_shutdown();
         let _ = fired_tx.send(());
     };
@@ -280,9 +284,15 @@ pub async fn run_with(
             Ok(())
         }
     };
-    if let Some(t) = sandbox_task {
-        // The flag is up by now; a connection still open past the drain is dropped.
-        let _ = tokio::time::timeout(DRAIN_MAX, t).await;
+    // The main listener may also end without the signal (an accept error): the sandbox stops too.
+    state.begin_shutdown();
+    if let Some(mut t) = sandbox_task {
+        // One drain for both listeners: what is left of DRAIN_MAX since the signal, then aborted.
+        let since = fired_at.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(tokio::time::Instant::now);
+        if tokio::time::timeout_at(since + DRAIN_MAX, &mut t).await.is_err() {
+            tracing::warn!("shutdown: sandbox connections still open after {:?}; dropping them", DRAIN_MAX);
+            t.abort();
+        }
     }
     ticker.abort(); // ticket 13
     snapshotter.abort(); // CMD-1

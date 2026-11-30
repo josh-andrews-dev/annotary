@@ -769,7 +769,9 @@ pub fn find(md: &str) -> Found {
             });
             if let Some(b) = hit {
                 q.places.push(OptionPlace { id: id.clone(), place: b.place() });
-                if let Some(l) = label_from(&b.text, id) {
+                // A loose item's words are in its paragraph, which only its `lead` holds.
+                let words = if b.text.trim().is_empty() { &b.lead } else { &b.text };
+                if let Some(l) = label_from(words, id) {
                     q.labels.push(l);
                 }
             }
@@ -1057,6 +1059,9 @@ pub fn from_json(v: &Value) -> Option<Vec<Question>> {
         };
         let title = text(&q["title"], TITLE_MAX)?;
         let page = text(&q["page"], PAGE_MAX)?;
+        if page.as_deref().is_some_and(|p| !is_site_page(p)) {
+            return None;
+        }
         let mut labels = Vec::new();
         match &q["labels"] {
             Value::Null => {}
@@ -1097,12 +1102,15 @@ pub fn from_json(v: &Value) -> Option<Vec<Question>> {
 pub const PAGE_MAX: usize = 512;
 
 /// Whether `page` names a page of a site: a relative path (no `..`, `.` or empty segments, no
-/// backslash or control character) with an optional `#fragment`.
+/// scheme or query, nothing under `_annotary/`, no backslash or control character) with an
+/// optional `#fragment`.
 fn is_site_page(page: &str) -> bool {
     let path = page.split('#').next().unwrap_or("");
     !path.is_empty()
         && page.len() <= PAGE_MAX
         && !path.starts_with('/')
+        && !path.contains([':', '?'])
+        && !path.starts_with("_annotary/")
         && !page.contains('\\')
         && !page.chars().any(char::is_control)
         && path.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
@@ -1674,6 +1682,16 @@ A new paragraph that is not Option A.\n";
 
     // spec: S52-01
     #[test]
+    fn a_loose_list_gives_its_options_words_too() {
+        let md = "| Decision | Options | Decided |\n|---|---|---|\n| D1 | A, B | |\n\n## D1. Which\n\n- A. The box.\n\n- B. A VM. It costs more.\n";
+        let f = find(md);
+        let d1 = q(&f, "D1");
+        assert_eq!(d1.label_of("A").map(|l| l.label.as_str()), Some("The box"));
+        assert_eq!(d1.label_of("B").and_then(|l| l.desc.as_deref()), Some("It costs more"));
+    }
+
+    // spec: S52-01
+    #[test]
     fn option_words_split_into_a_label_and_a_description() {
         let l = label_from("Recommended: A. Separate content origin. Cookies never reach it.", "A").unwrap();
         assert_eq!(l.label, "Separate content origin");
@@ -1716,6 +1734,14 @@ A new paragraph that is not Option A.\n";
         assert_eq!(find_site("[").questions.len(), 0);
         assert_eq!(find_site("[").warnings.len(), 1);
         assert_eq!(find_site(r#"[{"key":"Q","options":["A","B"]}]"#).questions.len(), 1);
+        for bad in ["javascript:alert(1)", "_annotary/bridge.js", "a.html?x=1", "https://example.com/", "/abs.html"] {
+            let text = format!(r#"[{{"key":"Q","options":["A","B"],"page":"{bad}"}}]"#);
+            assert_eq!(find_site(&text).questions[0].page, None, "{bad}");
+            let mut stored = to_json(&find_site(r#"[{"key":"Q","options":["A","B"]}]"#).questions);
+            stored[0]["page"] = serde_json::json!(bad);
+            assert!(from_json(&stored).is_none(), "{bad} read back from stored JSON");
+        }
+        assert!(is_site_page("pricing.html#plans") && is_site_page("docs/a.html#x:y"));
     }
 
     // spec: S52-04

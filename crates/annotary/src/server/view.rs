@@ -654,6 +654,20 @@ fn label_html(it: &Item, version: u32) -> String {
             };
             format!("<span class=\"cd-kind\">asset</span><q>{}</q>{out}", esc(r))
         }
+        // ADR 0003: a site page, or a pin on one (its quote, text or selector).
+        (ThreadSubject::HtmlPage | ThreadSubject::HtmlPin, Some(a)) => {
+            let path = a.original.path.as_deref().unwrap_or("");
+            let what = super::threads::html_quote(Some(a)).filter(|_| t.subject == ThreadSubject::HtmlPin);
+            let out = if it.orphaned() {
+                format!(" <span class=\"cd-out\">· orphaned — not in v{version}</span>")
+            } else {
+                String::new()
+            };
+            match what {
+                Some(q) => format!("<span class=\"cd-kind\">{}</span><q>{}</q>{out}", esc(path), esc(&q)),
+                None => format!("<span class=\"cd-kind\">page</span><q>{}</q>{out}", esc(path)),
+            }
+        }
         (_, Some(a)) => {
             let mut s = format!("<q>{}</q>", esc(a.original.exact.as_deref().unwrap_or("")));
             if it.status == "refined" {

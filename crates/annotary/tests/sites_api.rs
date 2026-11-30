@@ -554,3 +554,48 @@ fn the_document_page_frames_a_site_in_an_opaque_sandbox() {
         cmp.body.len()
     );
 }
+
+// spec: S51-09, S51-14
+#[test]
+fn a_site_has_no_markdown_render_and_its_cards_name_the_page() {
+    let ts = TestServer::start();
+    let d = create_site(&ts);
+    let id = d["id"].as_str().unwrap();
+    let (s, _) = thread(
+        &ts,
+        id,
+        json!({ "subject": "html_pin", "path": "index.html", "quote": {"exact": "Ship faster"}, "body": "Bigger?" }),
+    );
+    assert_eq!(s, 201);
+    let (s, _) = thread(&ts, id, json!({ "subject": "html_page", "path": "about.html", "body": "Tone?" }));
+    assert_eq!(s, 201);
+    let page = fetch("GET", &format!("{}/d/{id}", ts.url), &[]);
+    assert!(page.body.contains("<span class=\"cd-kind\">index.html</span><q>Ship faster</q>"), "the pin's card");
+    assert!(page.body.contains("<span class=\"cd-kind\">page</span><q>about.html</q>"), "the page Thread's card");
+    let (s, e) = ts.get(&format!("/api/v1/docs/{id}/versions/1/html"), Some(&ts.owner_token));
+    assert_eq!((s, e["error"].as_str()), (409, Some("not_markdown")), "{e}");
+    let (s, _) = ts.post(&format!("/api/v1/docs/{id}/rerender"), Some(&ts.owner_token), &json!({}));
+    assert_eq!(s, 409);
+    let (s, all) = ts.post("/api/v1/rerender", Some(&ts.owner_token), &json!({}));
+    assert_eq!((s, all["documents"].as_u64()), (200, Some(0)), "{all}");
+    let (_, v) = ts.get(&format!("/api/v1/docs/{id}/versions/1"), Some(&ts.owner_token));
+    assert!(v["html_hash"].is_null() && v["renderer"].is_null());
+}
+
+// spec: S51-07
+#[test]
+fn the_sandbox_listener_stops_within_the_drain_even_with_a_stuck_connection() {
+    use std::io::Write;
+    let mut ts = TestServer::start_with_sandbox();
+    let addr = ts.sandbox_url.clone().unwrap().trim_start_matches("http://").to_string();
+    // A request that never finishes its headers keeps its connection busy.
+    let mut stuck = std::net::TcpStream::connect(&addr).unwrap();
+    stuck.write_all(b"GET /sandbox/health HTTP/1.1\r\nHost: x\r\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let started = std::time::Instant::now();
+    ts.shutdown();
+    let took = started.elapsed();
+    assert!(took < annotary::server::DRAIN_MAX + std::time::Duration::from_millis(1500), "{took:?}");
+    assert!(std::net::TcpStream::connect(&addr).is_err(), "the sandbox listener is closed");
+    drop(stuck);
+}
