@@ -68,7 +68,10 @@ fn the_table_keeps_its_prose_and_the_cards_are_in_the_first_paint() {
     }
     assert!(doc.contains("<li data-l=\"10-10\">A. The existing box.</li>"), "{doc}");
     assert!(doc.contains("<button type=\"button\" class=\"cd-qx cd-qpill cd-dst-mine\" data-q=\"D1\" aria-controls=\"cd-dpanel\">D1 \u{b7} Answered: B \u{2192}</button></td>"), "{doc}");
-    assert!(doc.contains("done: B <button type=\"button\" class=\"cd-qx cd-qpill cd-dst-done\" data-q=\"D2\""), "{doc}");
+    assert!(
+        doc.contains("done: B <button type=\"button\" class=\"cd-qx cd-qpill cd-dst-done\" data-q=\"D2\""),
+        "{doc}"
+    );
     // A cell that does not start with an Option id reads as written (cut at 24 characters).
     assert!(doc.contains("D2 \u{b7} Decided: done: B \u{2192}"), "{doc}");
     // The panel: hidden, after the Document, a card per Question.
@@ -78,7 +81,12 @@ fn the_table_keeps_its_prose_and_the_cards_are_in_the_first_paint() {
     // D1: its title, its state, a full-width row per Option with its words, Recommended and who chose it.
     assert!(panel.contains("<span class=\"cd-dkey\">D1</span><span class=\"cd-dtitle\" id=\"cd-dqt-D1\">Where it runs</span><span class=\"cd-dstate\">Answered: B</span>"), "{panel}");
     assert!(panel.contains("data-o=\"A\" aria-pressed=\"false\">"), "{panel}");
-    assert!(panel.contains("<span class=\"cd-dok\">A</span> <b>The existing box</b><span class=\"cd-drec\">Recommended</span>"), "{panel}");
+    assert!(
+        panel.contains(
+            "<span class=\"cd-dok\">A</span> <b>The existing box</b><span class=\"cd-drec\">Recommended</span>"
+        ),
+        "{panel}"
+    );
     assert!(panel.contains("data-o=\"B\" aria-pressed=\"true\">"), "{panel}");
     assert!(panel.contains("<span class=\"cd-dvote\"><span class=\"cd-dv\">@rowan</span></span>"), "{panel}");
     assert!(panel.contains("class=\"cd-dopt cd-dother\" data-o=\"other\""), "{panel}");
@@ -88,7 +96,10 @@ fn the_table_keeps_its_prose_and_the_cards_are_in_the_first_paint() {
     assert!(panel.contains("<span class=\"cd-dstate\">Decided: done: B</span></summary>"), "{panel}");
     // The footer and the header: 2 of 2 answered (D1 by me, D2 decided); nothing left to accept.
     assert!(panel.contains("<span class=\"cd-qsum\" id=\"cd-qsum\">2 of 2 answered</span>"), "{panel}");
-    assert!(panel.contains("id=\"cd-qaccept\" aria-keyshortcuts=\"K\" hidden>Accept recommended (0)</button>"), "{panel}");
+    assert!(
+        panel.contains("id=\"cd-qaccept\" aria-keyshortcuts=\"K\" hidden>Accept recommended (0)</button>"),
+        "{panel}"
+    );
     assert!(html.contains("id=\"cd-qopen\" aria-controls=\"cd-dpanel\" aria-expanded=\"false\" title=\"2 of 2 answered\">Decisions <b id=\"cd-qopen-n\">2/2</b></button>"));
     // The script and styles come along, and the data names the Questions.
     assert!(html.contains(".cd-dopt{") && html.contains("function focusCard"));

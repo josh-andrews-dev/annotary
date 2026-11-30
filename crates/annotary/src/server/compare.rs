@@ -324,11 +324,8 @@ fn site_sides(
         .filter_map(|p| Some((p["path"].as_str()?.to_string(), p["status"].as_str().unwrap_or("").to_string())))
         .collect();
     let entry = vb.entry_path.clone().unwrap_or_else(|| annotary_store::site::ENTRY_DEFAULT.into());
-    let first = statuses
-        .iter()
-        .find(|(_, s)| s != "unchanged")
-        .map(|(p, _)| p.clone())
-        .unwrap_or_else(|| entry.clone());
+    let first =
+        statuses.iter().find(|(_, s)| s != "unchanged").map(|(p, _)| p.clone()).unwrap_or_else(|| entry.clone());
     let options: String = statuses
         .iter()
         .map(|(p, s)| {
@@ -346,8 +343,10 @@ fn site_sides(
         let base = s["base_url"].as_str().unwrap_or("").to_string();
         let pages = annotary_store::site::pages(&v.manifest);
         let has = pages.contains(&first);
-        let src = if has { format!("{base}{}?review=1", super::sandbox::pct_path(&first)) } else { "about:blank".into() };
-        let frame = super::view::site_frame(&src, &format!("{} v{}", v.name, v.number), &format!("cd-dxframe-{}", v.number));
+        let src =
+            if has { format!("{base}{}?review=1", super::sandbox::pct_path(&first)) } else { "about:blank".into() };
+        let frame =
+            super::view::site_frame(&src, &format!("{} v{}", v.name, v.number), &format!("cd-dxframe-{}", v.number));
         Ok(format!(
             "<section class=\"cd-dxside\" data-base=\"{}\" data-pages=\"{}\"><h3>v{}</h3>{}<p class=\"cd-dxgone\"{}>This page isn't in v{}.</p></section>",
             esc(&base),

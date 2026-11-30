@@ -91,7 +91,9 @@ fn a_sites_page_is_the_workbench_in_its_first_paint() {
     assert!(m.contains("role=\"menuitemradio\" aria-checked=\"true\" data-page=\"index.html\""), "{m}");
     assert!(m.contains("role=\"menuitemradio\" aria-checked=\"false\" data-page=\"pricing.html\""), "{m}");
     assert!(m.contains("<button type=\"button\" data-mode=\"interact\" aria-pressed=\"true\" aria-keyshortcuts=\"I\">Interact</button><button type=\"button\" data-mode=\"comment\" aria-pressed=\"false\" aria-keyshortcuts=\"C\">Comment</button>"), "{m}");
-    assert!(m.contains("data-width=\"desktop\" aria-pressed=\"true\">Desktop</button>") && m.contains(">Phone</button>"));
+    assert!(
+        m.contains("data-width=\"desktop\" aria-pressed=\"true\">Desktop</button>") && m.contains(">Phone</button>")
+    );
     assert!(m.contains("id=\"cd-qopen\"") && m.contains("id=\"cd-railbtn\""), "{m}");
     // The frame: opaque, on a fresh session's review URL.
     let frame = m.split("<iframe").nth(1).unwrap().split('>').next().unwrap();
@@ -100,8 +102,14 @@ fn a_sites_page_is_the_workbench_in_its_first_paint() {
     // The rail: both tabs, the page filter, the add buttons, the cards naming their pages.
     assert!(m.contains("id=\"cd-tab-threads\" aria-controls=\"cd-wbthreads\" aria-selected=\"true\">Threads (<span id=\"cd-tabn-t\">2</span>)"), "{m}");
     assert!(m.contains("id=\"cd-tab-dec\" aria-controls=\"cd-dpanel\" aria-selected=\"false\" tabindex=\"-1\">Decisions (<span id=\"cd-tabn-d\">0/1</span>)"), "{m}");
-    assert!(m.contains("data-scope=\"page\" aria-pressed=\"true\">This page</button>") && m.contains("All pages (<span id=\"cd-alln\">2</span>)"));
-    assert!(m.contains("id=\"cd-addpage\">+ Comment on page</button>") && m.contains("id=\"cd-addsite\">+ Comment on site</button>"));
+    assert!(
+        m.contains("data-scope=\"page\" aria-pressed=\"true\">This page</button>")
+            && m.contains("All pages (<span id=\"cd-alln\">2</span>)")
+    );
+    assert!(
+        m.contains("id=\"cd-addpage\">+ Comment on page</button>")
+            && m.contains("id=\"cd-addsite\">+ Comment on site</button>")
+    );
     assert!(m.contains("data-t=\"t1\" id=\"cd-t1\" data-page=\"pricing.html\""), "{m}");
     assert!(m.contains("data-t=\"t2\" id=\"cd-t2\" data-page=\"index.html\""), "{m}");
     // The Decisions tab: the same Decision Card, with its page chip.
@@ -113,7 +121,10 @@ fn a_sites_page_is_the_workbench_in_its_first_paint() {
     assert_eq!(d["site"]["entry"], "index.html");
     assert!(d["site"]["base_url"].as_str().unwrap().starts_with("/s/") && d["site"]["expires_at"].is_string());
     let t1 = d["threads"].as_array().unwrap().iter().find(|t| t["id"] == "t1").unwrap();
-    assert_eq!((t1["page"].as_str(), t1["selector"].as_str(), t1["pq"].as_str()), (Some("pricing.html"), Some("#pro"), Some("Pro $19")));
+    assert_eq!(
+        (t1["page"].as_str(), t1["selector"].as_str(), t1["pq"].as_str()),
+        (Some("pricing.html"), Some("#pro"), Some("Pro $19"))
+    );
     // The script and the styles are the site's.
     assert!(html.contains(".cd-wbrail{") && html.contains("cd-site-show-pins"));
     // An older Version: no Comment mode, no add buttons.
@@ -127,7 +138,12 @@ fn a_sites_page_is_the_workbench_in_its_first_paint() {
     assert_eq!(s, 201);
     let old = page(&ts, &format!("/d/{id}/v/1"));
     let om = markup(&old);
-    assert!(om.contains("aria-keyshortcuts=\"C\" disabled title=\"Switch to the latest Version to comment\">Comment</button>"), "{om}");
+    assert!(
+        om.contains(
+            "aria-keyshortcuts=\"C\" disabled title=\"Switch to the latest Version to comment\">Comment</button>"
+        ),
+        "{om}"
+    );
     assert!(!om.contains("id=\"cd-addpage\""));
 }
 
@@ -141,7 +157,8 @@ fn the_list_marks_a_site_and_markdown_pages_carry_none_of_it() {
     assert!(list.contains(" <span class=\"cd-chip\">Site \u{b7} 2 pages</span>"), "{list}");
     assert!(!list.contains(".cd-wbrail{") && !list.contains("cd-site-show-pins") && !list.contains("cd-sitepage"));
     let md = upload(&ts, b"# plan\n\nText.\n");
-    let (_, d) = ts.post("/api/v1/docs", Some(&ts.owner_token), &json!({"vault": "notes", "name": "plan", "md_hash": md}));
+    let (_, d) =
+        ts.post("/api/v1/docs", Some(&ts.owner_token), &json!({"vault": "notes", "name": "plan", "md_hash": md}));
     let mdp = page(&ts, &format!("/d/{}", d["id"].as_str().unwrap()));
     assert!(!mdp.contains(".cd-wbrail{") && !mdp.contains("cd-site-show-pins") && !mdp.contains("cd-sitepage"));
     let list = page(&ts, "/");
@@ -170,8 +187,20 @@ fn compare_shows_a_page_of_both_versions_side_by_side() {
     // Two frames, each on its own session; v1 has no faq.html, so it says so.
     let sides: Vec<&str> = m.split("<section class=\"cd-dxside\"").skip(1).collect();
     assert_eq!(sides.len(), 2, "{m}");
-    assert!(sides[0].contains("<h3>v1</h3>") && sides[0].contains(" hidden></iframe>") && sides[0].contains("<p class=\"cd-dxgone\">This page isn't in v1.</p>"), "{}", sides[0]);
-    assert!(sides[1].contains("<h3>v2</h3>") && sides[1].contains("/faq.html?review=1\"") && sides[1].contains("class=\"cd-dxgone\" hidden>"), "{}", sides[1]);
+    assert!(
+        sides[0].contains("<h3>v1</h3>")
+            && sides[0].contains(" hidden></iframe>")
+            && sides[0].contains("<p class=\"cd-dxgone\">This page isn't in v1.</p>"),
+        "{}",
+        sides[0]
+    );
+    assert!(
+        sides[1].contains("<h3>v2</h3>")
+            && sides[1].contains("/faq.html?review=1\"")
+            && sides[1].contains("class=\"cd-dxgone\" hidden>"),
+        "{}",
+        sides[1]
+    );
     let base = |s: &str| s.split("data-base=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
     assert_ne!(base(sides[0]), base(sides[1]), "one content session per Version");
     for s in &sides {
@@ -197,7 +226,8 @@ fn a_site_questions_thread_is_a_page_thread() {
     assert_eq!(t["anchor"]["current"]["path"], "pricing.html", "{t}");
     assert!(t["anchor"]["original"]["range"].is_null(), "{t}");
     // One per key; a span is still no Thread for a site.
-    let (s, e) = thread(&ts, &id, json!({ "subject": "html_page", "path": "index.html", "question": "D1", "body": "Again" }));
+    let (s, e) =
+        thread(&ts, &id, json!({ "subject": "html_page", "path": "index.html", "question": "D1", "body": "Again" }));
     assert_eq!((s, e["error"].as_str()), (409, Some("conflict")), "{e}");
     let (s, _) = thread(&ts, &id, json!({ "subject": "span", "question": "D1", "body": "As a span" }));
     assert_eq!(s, 400);

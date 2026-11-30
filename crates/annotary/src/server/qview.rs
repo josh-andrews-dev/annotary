@@ -170,9 +170,10 @@ fn notes_html(s: &Shown) -> String {
     s.answers
         .iter()
         .filter_map(|a| {
-            a.note.as_deref().filter(|n| !n.trim().is_empty()).map(|n| {
-                format!("<li><b>{}</b> {}</li>", esc(&handle(a)), esc(n))
-            })
+            a.note
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .map(|n| format!("<li><b>{}</b> {}</li>", esc(&handle(a)), esc(n)))
         })
         .collect()
 }

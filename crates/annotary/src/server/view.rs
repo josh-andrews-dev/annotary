@@ -692,10 +692,8 @@ fn render_page(
                 "expires_at": s["expires_at"],
             });
             let tq: Vec<&super::questions::Shown> = shown.iter().filter(|q| q.table).collect();
-            let done = tq
-                .iter()
-                .filter(|q| q.is_decided() || q.answers.iter().any(|a| a.handle == auth.0.handle))
-                .count();
+            let done =
+                tq.iter().filter(|q| q.is_decided() || q.answers.iter().any(|a| a.handle == auth.0.handle)).count();
             site_workbench(&Bench {
                 session: s,
                 pages: &pages,
@@ -1015,7 +1013,10 @@ fn thread_card(it: &Item, viewer: &Viewer, version: u32) -> String {
         id = esc(&t.id),
         line = it.line.map(|l| format!(" data-line=\"{l}\"")).unwrap_or_default(),
         // ADR 0003: the site page a Thread is on (the site bar filters and jumps by it)
-        page = html_target(t).and_then(|p| p.path.as_deref()).map(|p| format!(" data-page=\"{}\"", esc(p))).unwrap_or_default(),
+        page = html_target(t)
+            .and_then(|p| p.path.as_deref())
+            .map(|p| format!(" data-page=\"{}\"", esc(p)))
+            .unwrap_or_default(),
         state = if it.resolved { "resolved" } else { "open" },
         label = label_html(it, version),
         author = esc(&viewer.member(&t.root.author_handle).name),
