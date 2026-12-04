@@ -235,3 +235,42 @@ fn a_site_questions_thread_is_a_page_thread() {
     let (_, q) = ts.get(&format!("/api/v1/docs/{id}/questions"), Some(&ts.owner_token));
     assert_eq!(q["questions"][0]["thread"], t["id"], "{q}");
 }
+
+// #102: a site's Document and Compare pages render the same bytes on every request, from the
+// first one on (an embed answer in parts re-renders the page for each part).
+#[test]
+fn site_pages_render_the_same_bytes_on_every_request() {
+    let ts = TestServer::start();
+    let id = create(&ts, &[("index.html", INDEX), ("pricing.html", PRICING)]);
+    let (s, v) = ts.post(
+        &format!("/api/v1/docs/{id}/versions"),
+        Some(&ts.owner_token),
+        &json!({ "name": "fieldnotes", "kind": "site", "entry_path": "index.html", "base_version": 1,
+                 "md_hash": sha256_hex(INDEX.as_bytes()),
+                 "manifest": site_body(&ts, &[("index.html", INDEX), ("pricing.html", "<p>Pricing v2</p>")])["manifest"] }),
+    );
+    assert_eq!(s, 201, "{v}");
+    // With a Token, as an embedder sends it: no cookie session is opened per request.
+    let get = |path: &str| -> String {
+        ureq::get(format!("{}{path}", ts.url))
+            .header("Authorization", format!("Bearer {}", ts.owner_token))
+            .header("Accept", "text/html")
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_to_string()
+            .unwrap()
+    };
+    for path in [format!("/d/{id}"), format!("/d/{id}/v/1"), format!("/d/{id}/diff?from=1&to=2")] {
+        let first = get(&path);
+        assert!(first.contains("/s/"), "{path} opens a content session: {first}");
+        let second = get(&path);
+        let at = first.bytes().zip(second.bytes()).position(|(a, b)| a != b).unwrap_or(0);
+        assert!(
+            first == second,
+            "{path} rendered different bytes the second time, from byte {at}: {:?} vs {:?}",
+            &first[at.saturating_sub(80)..(at + 80).min(first.len())],
+            &second[at.saturating_sub(80)..(at + 80).min(second.len())]
+        );
+    }
+}

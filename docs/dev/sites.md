@@ -38,6 +38,12 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   every request against the Member (enabled, `read` on the Vault) and the Document (a site).
   `create_content_session` sweeps expired rows; housekeeping does too (`sweep_content_sessions`);
   purge deletes the Document's. URLs are absolute on `--sandbox-url`, else relative (`/s/…`).
+  The site's Document and Compare pages take theirs from `sandbox::page_session`, which reuses
+  the Member's session on that Version (kept in memory, `AppState::page_sessions`) while it has at
+  least half its 15 minutes left and the store still holds it, so the page renders the same bytes
+  on every request (an embed answer over `PART_MAX` re-renders the page for each part and needs one
+  etag); the route above always makes a new one. `view.rs` reads `seq` after every write a render
+  makes (the Web Device on first use) for the same reason.
 - **Content routes** (`sandbox::routes`): `/s/{token}` and `/s/{token}/` redirect (302) to the
   entry; `/s/{token}/{*path}` serves a manifest file (a directory path opens its `index.html`);
   `_annotary/bridge.js` is the bridge. `guard` answers 405 for anything but GET/HEAD and sets the

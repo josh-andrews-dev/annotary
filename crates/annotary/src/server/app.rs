@@ -42,6 +42,8 @@ pub struct AppState {
     // ---- end CMD-4 ----
     /// ADR 0003: where site content is served (`sandbox.rs`).
     pub sandbox: super::sandbox::SandboxSettings,
+    /// The content sessions site pages reuse (`sandbox::page_session`).
+    pub page_sessions: Arc<super::sandbox::PageSessions>,
 }
 
 impl AppState {
@@ -65,6 +67,7 @@ impl AppState {
             diff_gate: Arc::new(tokio::sync::Semaphore::new(super::compare::CONCURRENT_DIFFS)),
             login_throttle: Arc::default(),
             sandbox: Default::default(),
+            page_sessions: Arc::default(),
         }
     }
 

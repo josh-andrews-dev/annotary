@@ -27,6 +27,7 @@ use axum::routing::get;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use annotary_store::site::NewContentSession;
 use annotary_store::{DocKind, Grant, Right};
 
 use super::app::AppState;
@@ -314,6 +315,48 @@ pub fn open_session(
         st.store.version(&doc.id, n)?.ok_or_else(|| ApiError::not_found(format!("Document {} has no v{n}", doc.id)))?;
     let s = st.store.create_content_session(&auth.0.member_id, &doc.id, n)?;
     let entry = v.entry_path.unwrap_or_else(|| annotary_store::site::ENTRY_DEFAULT.into());
+    Ok(session_json(st, doc, n, &entry, &s))
+}
+
+/// Sessions the site pages (`view.rs`, `compare.rs`) minted, by (Member, Document, Version). A
+/// page reuses one while at least half its life is left, so it renders the same bytes on every
+/// request: an embed answer in parts re-renders the page for each part and needs one etag.
+#[derive(Default)]
+pub struct PageSessions(std::sync::Mutex<std::collections::HashMap<(String, String, u32), NewContentSession>>);
+
+/// [`open_session`] for a page render: the caller's live session on that Version when it has at
+/// least half its life left and the store still holds it, else a new one.
+pub fn page_session(
+    st: &AppState,
+    auth: &Auth,
+    doc: &annotary_store::DocumentView,
+    n: Option<u32>,
+) -> Result<Value, ApiError> {
+    if doc.kind != DocKind::Site {
+        return open_session(st, auth, doc, n);
+    }
+    let n = n.unwrap_or(doc.head.number);
+    let key = (auth.0.member_id.clone(), doc.id.clone(), n);
+    let fresh_until = annotary_store::time::format(
+        jiff::Timestamp::now() + jiff::SignedDuration::from_secs(annotary_store::site::CONTENT_SESSION_SECS / 2),
+    );
+    let v =
+        st.store.version(&doc.id, n)?.ok_or_else(|| ApiError::not_found(format!("Document {} has no v{n}", doc.id)))?;
+    let entry = v.entry_path.unwrap_or_else(|| annotary_store::site::ENTRY_DEFAULT.into());
+    let cached = st.page_sessions.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    if let Some(s) = cached.filter(|s| s.expires_at > fresh_until)
+        && st
+            .store
+            .content_session(&s.token)?
+            .is_some_and(|c| c.member_id == key.0 && c.doc_id == key.1 && c.version == n)
+    {
+        return Ok(session_json(st, doc, n, &entry, &s));
+    }
+    let s = st.store.create_content_session(&auth.0.member_id, &doc.id, n)?;
+    let now = annotary_store::time::now();
+    let mut map = st.page_sessions.0.lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, old| old.expires_at > now);
+    map.insert(key, s.clone());
     Ok(session_json(st, doc, n, &entry, &s))
 }
 
