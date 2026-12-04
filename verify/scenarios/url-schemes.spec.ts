@@ -19,7 +19,8 @@ async function badLinks(page: Page, scope: string): Promise<string[]> {
 const BODY = [
   'Links a browser would read as script: [one](java&#9;script:alert(1)) and [two](&#1;javascript:alert(1)).',
   '',
-  '<a href="java&#10;script:alert(1)">three</a>',
+  // A literal tab: raw HTML keeps `&#10;` as text, so only a real control character tests the check.
+  '<a href="java\tscript:alert(1)">three</a>',
   '',
   '![logo](data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=)',
 ].join('\n');
@@ -42,6 +43,8 @@ test('no link in real Documents or a new Comment resolves to a script or data UR
   await expect(card).toContainText('three');
   await expect(card).toContainText('logo');
   expect(await badLinks(page, `.cd-thread[data-t="${posted}"]`)).toEqual([]);
+  // Every link in the body is refused, so the posted Comment has none at all.
+  await expect(card.locator('.cd-cbody a[href]')).toHaveCount(0);
   await card.scrollIntoViewIfNeeded();
   await shot(page, 'url-schemes-comment');
 

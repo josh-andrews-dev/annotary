@@ -37,11 +37,23 @@ fn urls(html: &str, attr: &str) -> Vec<String> {
 }
 
 fn assert_no_script_href(html: &str) {
-    for u in urls(html, "href") {
-        assert!(
-            !(u.starts_with("javascript:") || u.starts_with("vbscript:") || u.starts_with("data:")),
-            "a browser would follow {u:?} in\n{html}"
-        );
+    for attr in ["href", "cite"] {
+        for u in urls(html, attr) {
+            assert!(
+                !(u.starts_with("javascript:") || u.starts_with("vbscript:") || u.starts_with("data:")),
+                "a browser would follow {attr}={u:?} in\n{html}"
+            );
+        }
+    }
+    // Media sources: never a script scheme; `data:` only for an image, a video or audio.
+    for attr in ["src", "poster", "data"] {
+        for u in urls(html, attr) {
+            let media = ["data:image/", "data:video/", "data:audio/"].iter().any(|p| u.starts_with(p));
+            assert!(
+                !(u.starts_with("javascript:") || u.starts_with("vbscript:") || (u.starts_with("data:") && !media)),
+                "a browser would load {attr}={u:?} in\n{html}"
+            );
+        }
     }
 }
 
@@ -85,6 +97,9 @@ fn markdown_links_with_control_characters_in_the_scheme_get_no_href() {
         assert_no_script_href(&render_html(md, &[]));
         assert_no_script_href(&comment(md));
     }
+    // A Document image keeps its alt text and loses only the source.
+    let img = render_html("![x](java&#9;script:alert(1))", &[]);
+    assert!(img.contains("<img alt=\"x\">"), "{img}");
 }
 
 #[test]
@@ -95,6 +110,10 @@ fn raw_html_links_with_control_characters_in_the_scheme_lose_the_href() {
         "<a href=\"\u{1}javascript:alert(1)\">x</a>",
         "<a href=\" javascript:alert(1)\">x</a>",
         "<p><a href=\"java\tscript:alert(1)\">x</a></p>",
+        "<img src=\"java\tscript:alert(1)\" alt=\"i\">",
+        "<video src=\"\u{1}javascript:alert(1)\" poster=\"java\nscript:alert(1)\"></video>",
+        "<audio src=\"vb\tscript:msgbox(1)\"></audio>",
+        "<blockquote cite=\"java\tscript:alert(1)\">q</blockquote>",
     ] {
         assert_no_script_href(&render_html(md, &[]));
         assert_no_script_href(&comment(md));
