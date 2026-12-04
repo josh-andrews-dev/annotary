@@ -528,7 +528,8 @@ pub fn fetch_public(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
 /// How `--bundle-externals` downloads one URL: its bytes and content type, or why not.
 pub type Fetch = dyn Fn(&str) -> Result<(Vec<u8>, Option<String>), String>;
 
-/// What bundling did: the files added under `_vendor/` and each URL's vendored path.
+/// What bundling did: the files added under `_vendor/` (none that `files` already held; those
+/// take the vendored bytes in place) and each URL's vendored path.
 #[derive(Debug, Default)]
 pub struct Bundled {
     pub added: Vec<SiteFile>,
@@ -638,6 +639,13 @@ pub fn bundle(files: &mut [SiteFile], fetch: &Fetch) -> CliResult<Bundled> {
         let new = replace_all(&text, &pairs);
         if new != text {
             f.bytes = new.into_bytes();
+        }
+    }
+    // A site pulled after an earlier bundle already holds some of these paths: that file takes the
+    // vendored bytes in place, so the manifest names each path once.
+    for f in files.iter_mut() {
+        if let Some(bytes) = added.remove(&f.path) {
+            f.bytes = bytes;
         }
     }
     out.added = added.into_iter().map(|(path, bytes)| SiteFile { path, bytes }).collect();

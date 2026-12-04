@@ -26,7 +26,8 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   `--bundle-externals` fetches with `fetch_public` (`is_public` on every address the host resolves
   to, again after each of at most five redirects, `ASSET_MAX` per file, at most 100 files,
   stylesheets two levels deep) into `_vendor/<sha256[..16]>.<ext>` and rewrites the uploaded copy
-  only. Head moved: file-by-file containment (`site::contains_head`) on both sides. The head's
+  only; a `_vendor/` path the folder already holds (a site pulled after an earlier bundle) takes
+  the fetched bytes in place, never a second manifest entry. Head moved: file-by-file containment (`site::contains_head`) on both sides. The head's
   Answers must be in `annotary.questions.json` (`questions::recorded_site`).
 - **Pull** (`site::pull`): `<out>/<name>/` + `<out>/<name>.annotary`; local edits = the folder's
   files differ from the Sidecar's base manifest (and from what would be written); `--force`
