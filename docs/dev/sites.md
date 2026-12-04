@@ -82,8 +82,7 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   a site's Document and Compare pages, never on `/` or a Markdown page): `/d/{id}` and `/d/{id}/v/{n}`
   keep the Document header, then the site bar (`#cd-pgbtn` / `#cd-pgmenu`, the pages of
   `site::pages`; `[data-mode]` Interact | Comment, Interact first; `[data-width]` Desktop | Phone;
-  `#cd-qopen`; `#cd-railbtn`), the stage with `site_frame` (`#cd-site-frame`: a fresh session's
-  `review_entry_url`, `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`), and
+  `#cd-qopen`; `#cd-railbtn`), the stage with `site_frame` (`#cd-site-frame`: the `review_entry_url` of a reused `page_session`, `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`), and
   the rail `#cd-wbrail`: tabs `#cd-tab-threads` / `#cd-tab-dec`, `[data-scope]` This page | All
   pages, `#cd-addpage` / `#cd-addsite` (head, live, `comment`), and the cards in `#cd-doc` (one
   `.cd-strip-doc` and the orphaned strip, so `app.js` keeps them live as on a Markdown page; a page or

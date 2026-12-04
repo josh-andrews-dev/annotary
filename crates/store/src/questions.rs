@@ -201,8 +201,8 @@ impl Store {
     /// Set `by`'s Answer to Question `key` (`option` `None` withdraws it) on the head, which must
     /// be `version`. A Document Question must be on the head and undecided there, and `option`
     /// one of its ids or [`OTHER`]; a Thread's Question (`t7`) takes an id or one of its labels
-    /// (ignoring case). The same Answer again writes nothing. Appends `question.answered {key,
-    /// option, version}`.
+    /// (ignoring case). The same Answer again writes nothing, unless the Question's digest changed
+    /// since it was given. Appends `question.answered {key, option, version}`.
     pub fn answer(
         &self,
         by: &str,
@@ -215,7 +215,8 @@ impl Store {
     }
 
     /// [`Store::answer`] with the words of the Answer (`note`, at most [`NOTE_MAX`] characters;
-    /// withdrawing takes none). The same Option and note again writes nothing.
+    /// withdrawing takes none). The same Option and note again writes nothing, unless the
+    /// Question's digest changed since.
     pub fn answer_with_note(
         &self,
         by: &str,

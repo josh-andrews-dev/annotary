@@ -401,3 +401,31 @@ test('same-page hash Decision chip keeps ready=true and pin jumps working', asyn
   await page.locator('.cd-thread[data-t="t1"] .cd-row').click();
   await expect.poll(async () => (await got(f, 'cd-site-scroll-to')).length, { timeout: 1500 }).toBe(2);
 });
+
+// #103: the same chip in the minutes before a renewal, when the renewal fails: the frame is not
+// reloaded, so it stays ready.
+test('same-page hash Decision chip keeps pin jumps working when the renewal before it fails', async ({ page }) => {
+  const site = seedSite('samepage-renew-site');
+  cli(harness().owner, ['thread', 'new', site.id, '--page', 'pricing.html', '--selector', '#pro h3', '--quote', 'Pro', '-m', 'Check pro tier']);
+  await page.clock.install();
+  await openSite(page, `${harness().url}/d/${site.id}`);
+  await page.locator('#cd-pgbtn').click();
+  await page.locator('.cd-pgitem[data-page="pricing.html"]').click();
+  const f = await siteFrame(page, 'pricing.html');
+  await spy(f);
+  await page.locator('.cd-thread[data-t="t1"] .cd-row').click();
+  await expect.poll(async () => (await got(f, 'cd-site-scroll-to')).length).toBe(1);
+
+  // Inside the two minutes before the scheduled renewal, with the renewal refused.
+  await page.route(`**/api/v1/docs/${site.id}/content-session`, (r) => r.fulfill({ status: 500, body: '{}' }));
+  await page.clock.fastForward('12:00');
+  const tried = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/v1/docs/${site.id}/content-session`));
+  await page.locator('#cd-tab-dec').click();
+  await page.locator('.cd-dpage[data-page="pricing.html#billing"]').click();
+  await tried;
+  await expect(page.locator('#cd-route')).toHaveText('#billing');
+
+  await page.locator('#cd-tab-threads').click();
+  await page.locator('.cd-thread[data-t="t1"] .cd-row').click();
+  await expect.poll(async () => (await got(f, 'cd-site-scroll-to')).length, { timeout: 1500 }).toBe(2);
+});

@@ -110,12 +110,11 @@
 
     function go(path, r) {
       if (S.pages.indexOf(path) < 0) { cd.toast(path + ' isn\'t a page in this Version.'); return; }
-      var renewFirst = Date.now() > renewAt - 2 * MIN;
       // Another #fragment of the page shown only scrolls the frame (no reload, so no new
-      // cd-site-ready): it stays ready. Anything else, or a renewal, reloads it.
-      if (path !== page || !r || renewFirst) ready = false;
+      // cd-site-ready): it stays ready. Another page, or a renewal that worked, reloads it.
+      if (!(path === page && routeOf(r))) ready = false;
       setPage(path, r || '');
-      if (renewFirst) renew().then(function () { frame.src = hrefOf(page, route); });
+      if (Date.now() > renewAt - 2 * MIN) renew().then(function (ok) { if (ok) ready = false; frame.src = hrefOf(page, route); });
       else frame.src = hrefOf(page, route);
     }
     function normal(path) {
