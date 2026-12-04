@@ -419,11 +419,13 @@ test('same-page hash Decision chip keeps pin jumps working when the renewal befo
   // Inside the two minutes before the scheduled renewal, with the renewal refused.
   await page.route(`**/api/v1/docs/${site.id}/content-session`, (r) => r.fulfill({ status: 500, body: '{}' }));
   await page.clock.fastForward('12:00');
-  const tried = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/v1/docs/${site.id}/content-session`));
+  const refused = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/v1/docs/${site.id}/content-session`));
   await page.locator('#cd-tab-dec').click();
   await page.locator('.cd-dpage[data-page="pricing.html#billing"]').click();
-  await tried;
+  expect((await refused).status()).toBe(500);
   await expect(page.locator('#cd-route')).toHaveText('#billing');
+  // The failed renewal has settled: the frame moved to the fragment on the same session.
+  await expect.poll(() => f.url()).toContain('#billing');
 
   await page.locator('#cd-tab-threads').click();
   await page.locator('.cd-thread[data-t="t1"] .cd-row').click();
