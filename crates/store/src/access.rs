@@ -232,8 +232,8 @@ impl Store {
 
     // ---------------------------------------------------------------- tokens
 
-    /// `token mint`: a Token for `member_id` with an optional name and expiry (stored
-    /// timestamp text). Refused for a disabled Member. Returns the plain text (shown once).
+    /// `token mint`: a Token for `member_id` with an optional name and expiry (any RFC 3339
+    /// offset, stored as UTC). Refused for a disabled Member. Returns the plain text (shown once).
     pub fn mint_token_expiring(
         &self,
         by: &str,
@@ -242,19 +242,24 @@ impl Store {
         expires_at: Option<&str>,
     ) -> Result<NewToken> {
         let name = name.map(str::trim).filter(|n| !n.is_empty());
-        if let Some(e) = expires_at {
-            let now = time::now();
-            if time::parse(e).is_none() {
-                return Err(StoreError::Invalid { what: "expiry", reason: format!("{e:?} is not a timestamp") });
+        // Stored as canonical UTC: expiry checks compare the text with `time::now()`.
+        let expires_at = match expires_at {
+            Some(e) => {
+                let Some(ts) = time::parse(e) else {
+                    return Err(StoreError::Invalid { what: "expiry", reason: format!("{e:?} is not a timestamp") });
+                };
+                let e = time::format(ts);
+                if e <= time::now() {
+                    return Err(StoreError::Invalid { what: "expiry", reason: "must be in the future".into() });
+                }
+                Some(e)
             }
-            if e <= now.as_str() {
-                return Err(StoreError::Invalid { what: "expiry", reason: "must be in the future".into() });
-            }
-        }
+            None => None,
+        };
         self.tx(|tx| {
             active_member(tx, member_id)?;
             let now = time::now();
-            insert_token_expiring(tx, by, member_id, name, expires_at, &now)
+            insert_token_expiring(tx, by, member_id, name, expires_at.as_deref(), &now)
         })
     }
 
