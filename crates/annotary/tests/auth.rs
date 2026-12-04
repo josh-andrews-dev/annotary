@@ -183,3 +183,36 @@ fn the_server_never_writes_a_profile() {
     let _ = ts.post("/api/v1/members", Some(&ts.owner_token), &json!({ "handle": "agent" }));
     assert!(!ts.data_dir.join("config.toml").exists(), "server must not write config.toml");
 }
+
+// #109: a Token expiry written with a UTC offset is compared and stored as UTC.
+#[test]
+fn mint_token_expiring_rejects_past_timestamp_with_positive_utc_offset() {
+    use annotary_store::{SetupInput, Store};
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("store")).unwrap();
+    let out =
+        store.setup(SetupInput { owner_handle: "rowan".into(), owner_name: "Rowan".into(), password: None }).unwrap();
+
+    let past_utc = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
+    let offset_plus5 = jiff::tz::Offset::from_seconds(5 * 3600).unwrap();
+    let past_plus5 = past_utc.to_zoned(offset_plus5.to_time_zone()).strftime("%Y-%m-%dT%H:%M:%S+05:00").to_string();
+
+    let res = store.mint_token_expiring(&out.owner.id, &out.owner.id, Some("past"), Some(&past_plus5));
+    assert!(
+        res.is_err(),
+        "already-expired timestamp {past_plus5} should be rejected, but mint_token_expiring accepted it"
+    );
+
+    // A future time written behind UTC is accepted, and stored as UTC.
+    let future = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
+    let minus6 = jiff::tz::Offset::from_seconds(-6 * 3600).unwrap();
+    let future_minus6 = future.to_zoned(minus6.to_time_zone()).strftime("%Y-%m-%dT%H:%M:%S-06:00").to_string();
+    store
+        .mint_token_expiring(&out.owner.id, &out.owner.id, Some("future"), Some(&future_minus6))
+        .expect("a future expiry with a negative offset is accepted");
+    let row =
+        store.list_tokens(Some(&out.owner.id)).unwrap().into_iter().find(|t| t.info.name.as_deref() == Some("future"));
+    let stored = row.unwrap().info.expires_at.unwrap();
+    assert_eq!(annotary_store::time::parse(&stored), annotary_store::time::parse(&future_minus6), "{stored}");
+    assert!(stored.ends_with('Z'), "stored as UTC: {stored}");
+}

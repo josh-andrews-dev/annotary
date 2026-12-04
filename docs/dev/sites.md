@@ -26,7 +26,7 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   `--bundle-externals` fetches with `fetch_public` (`is_public` on every address the host resolves
   to, again after each of at most five redirects, `ASSET_MAX` per file, at most 100 files,
   stylesheets two levels deep) into `_vendor/<sha256[..16]>.<ext>` and rewrites the uploaded copy
-  only. Head moved: file-by-file containment (`site::contains_head`) on both sides. The head's
+  only; if a `_vendor/` path already exists in the folder (such as in a site pulled after an earlier bundle), bundling replaces its bytes in place rather than adding a second manifest entry. Head moved: file-by-file containment (`site::contains_head`) on both sides. The head's
   Answers must be in `annotary.questions.json` (`questions::recorded_site`).
 - **Pull** (`site::pull`): `<out>/<name>/` + `<out>/<name>.annotary`; local edits = the folder's
   files differ from the Sidecar's base manifest (and from what would be written); `--force`
@@ -38,6 +38,13 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   every request against the Member (enabled, `read` on the Vault) and the Document (a site).
   `create_content_session` sweeps expired rows; housekeeping does too (`sweep_content_sessions`);
   purge deletes the Document's. URLs are absolute on `--sandbox-url`, else relative (`/s/…`).
+  The site's Document and Compare pages get theirs from `sandbox::page_session`, which reuses the
+  Member's session for that Version (cached in memory in `AppState::page_sessions`) as long as at
+  least half of its 15-minute lifetime remains and it is still in the store. That keeps rendered
+  pages byte-identical across requests (an embed response over `PART_MAX` re-renders the page for
+  each part and needs a single ETag), whereas the route above always creates a new session. For the
+  same reason, `view.rs` reads `seq` after any writes a render performs (such as the Web Device on
+  first use).
 - **Content routes** (`sandbox::routes`): `/s/{token}` and `/s/{token}/` redirect (302) to the
   entry; `/s/{token}/{*path}` serves a manifest file (a directory path opens its `index.html`);
   `_annotary/bridge.js` is the bridge. `guard` answers 405 for anything but GET/HEAD and sets the
@@ -75,8 +82,7 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   a site's Document and Compare pages, never on `/` or a Markdown page): `/d/{id}` and `/d/{id}/v/{n}`
   keep the Document header, then the site bar (`#cd-pgbtn` / `#cd-pgmenu`, the pages of
   `site::pages`; `[data-mode]` Interact | Comment, Interact first; `[data-width]` Desktop | Phone;
-  `#cd-qopen`; `#cd-railbtn`), the stage with `site_frame` (`#cd-site-frame`: a fresh session's
-  `review_entry_url`, `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`), and
+  `#cd-qopen`; `#cd-railbtn`), the stage with `site_frame` (`#cd-site-frame`: the `review_entry_url` of a reused `page_session`, `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`), and
   the rail `#cd-wbrail`: tabs `#cd-tab-threads` / `#cd-tab-dec`, `[data-scope]` This page | All
   pages, `#cd-addpage` / `#cd-addsite` (head, live, `comment`), and the cards in `#cd-doc` (one
   `.cd-strip-doc` and the orphaned strip, so `app.js` keeps them live as on a Markdown page; a page or

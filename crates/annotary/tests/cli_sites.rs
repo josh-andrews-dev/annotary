@@ -219,3 +219,70 @@ fn the_walk_refuses_what_leaves_the_site_and_warns_on_the_network() {
     let (_, se) = code(run(&ts, home.path(), work.path(), &["push", "bare/page.html", "--doc", md]), 5);
     assert!(se.contains("is a Markdown Document"), "{se}");
 }
+
+// #104: re-bundling a site that already holds `_vendor/<hash>.<ext>` lists that ref once.
+#[test]
+fn bundle_externals_does_not_duplicate_existing_vendor_file() {
+    use annotary::cli::site::{SiteFile, bundle};
+    use annotary_sidecar::identity::sha256_hex;
+    use serde_json::json;
+
+    fn upload(ts: &TestServer, bytes: &[u8]) -> String {
+        let hash = sha256_hex(bytes);
+        let r = ureq::put(format!("{}/api/v1/blobs/{hash}", ts.url))
+            .header("Authorization", format!("Bearer {}", ts.owner_token))
+            .content_type("application/octet-stream")
+            .send(bytes)
+            .unwrap();
+        assert!(r.status().is_success());
+        hash
+    }
+
+    let css_bytes = b"body { color: #111; }\n".to_vec();
+    let vendor_path = format!("_vendor/{}.css", &sha256_hex(&css_bytes)[..16]);
+
+    // Pulled site already contains `_vendor/<hash>.css`, plus a new page referencing the same URL.
+    let mut files = vec![
+        SiteFile {
+            path: "index.html".into(),
+            bytes: format!("<link rel=\"stylesheet\" href=\"{vendor_path}\">").into_bytes(),
+        },
+        SiteFile {
+            path: "about.html".into(),
+            bytes: b"<link rel=\"stylesheet\" href=\"https://cdn.example.com/app.css\">".to_vec(),
+        },
+        SiteFile { path: vendor_path.clone(), bytes: css_bytes.clone() },
+    ];
+
+    let fetch = move |url: &str| -> Result<(Vec<u8>, Option<String>), String> {
+        assert_eq!(url, "https://cdn.example.com/app.css");
+        Ok((css_bytes.clone(), Some("text/css".into())))
+    };
+    let b = bundle(&mut files, &fetch).unwrap();
+    // Same merge sequence as cli/site.rs::push:
+    files.extend(b.added);
+    files.sort_by(|x, y| x.path.cmp(&y.path));
+
+    let ts = TestServer::start();
+    let manifest: Vec<Value> = files
+        .iter()
+        .map(|f| {
+            let ty = if f.path.ends_with(".html") { "text/html" } else { "text/css" };
+            json!({ "ref": f.path, "hash": upload(&ts, &f.bytes), "type": ty })
+        })
+        .collect();
+    let entry_hash = sha256_hex(&files.iter().find(|f| f.path == "index.html").unwrap().bytes);
+    let (status, resp) = ts.post(
+        "/api/v1/docs",
+        Some(&ts.owner_token),
+        &json!({
+            "vault": "notes",
+            "name": "bundled-site",
+            "kind": "site",
+            "entry_path": "index.html",
+            "md_hash": entry_hash,
+            "manifest": manifest,
+        }),
+    );
+    assert_eq!(status, 201, "server rejected bundled site manifest: {status} {resp}");
+}

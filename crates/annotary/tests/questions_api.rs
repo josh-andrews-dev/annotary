@@ -240,3 +240,60 @@ fn a_threads_time_slice_shows_the_answers_as_they_stood() {
     let (_, one) = ts.get(&format!("/api/v1/docs/{id}/threads/t1"), Some(&tok));
     assert_eq!(one["answers"][0]["option"], "B", "{one}");
 }
+
+// #107: an Answer marked changed by a new Version is re-confirmed with the same Option.
+#[test]
+fn stale_answer_can_be_reconfirmed_with_same_option_on_new_version() {
+    fn put_json(ts: &TestServer, path: &str, body: &Value) -> (u16, Value) {
+        let mut r = ureq::put(format!("{}{path}", ts.url))
+            .header("Authorization", format!("Bearer {}", ts.owner_token))
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send_json(body)
+            .unwrap();
+        let st = r.status().as_u16();
+        let v = r.body_mut().read_json().unwrap_or(Value::Null);
+        (st, v)
+    }
+
+    let ts = TestServer::start();
+    let v1_md = "# Plan\n\n| Decision | Options | Decided |\n|---|---|---|\n| D1 | A, B | |\n\nD1: pick A or B.\n";
+    let h1 = upload(&ts, v1_md);
+    let (s, d) = ts.post(
+        "/api/v1/docs",
+        Some(&ts.owner_token),
+        &json!({ "vault": "notes", "name": "plan", "md_hash": h1, "manifest": [] }),
+    );
+    assert_eq!(s, 201, "{d}");
+    let doc_id = d["id"].as_str().unwrap();
+
+    let (sa, a1) =
+        put_json(&ts, &format!("/api/v1/docs/{doc_id}/questions/D1/answer"), &json!({ "option": "A", "version": 1 }));
+    assert_eq!(sa, 200, "{a1}");
+    assert_eq!(a1["changed"], true);
+
+    let v2_md =
+        "# Plan\n\n| Decision | Options | Decided |\n|---|---|---|\n| D1 | A, B, C | |\n\nD1: pick A, B, or C.\n";
+    let h2 = upload(&ts, v2_md);
+    let (sp, p2) = ts.post(
+        &format!("/api/v1/docs/{doc_id}/versions"),
+        Some(&ts.owner_token),
+        &json!({ "name": "plan", "md_hash": h2, "manifest": [], "discard_answers": true }),
+    );
+    assert_eq!(sp, 201, "{p2}");
+
+    let (_, qs_before) = ts.get(&format!("/api/v1/docs/{doc_id}/questions"), Some(&ts.owner_token));
+    assert_eq!(qs_before["questions"][0]["answers"][0]["changed"], true);
+
+    let (sa2, a2) =
+        put_json(&ts, &format!("/api/v1/docs/{doc_id}/questions/D1/answer"), &json!({ "option": "A", "version": 2 }));
+    assert_eq!(sa2, 200, "{a2}");
+    assert_eq!(a2["changed"], true, "re-confirming a stale answer on v2 should record the confirmation: {a2}");
+
+    let (_, qs_after) = ts.get(&format!("/api/v1/docs/{doc_id}/questions"), Some(&ts.owner_token));
+    assert_eq!(
+        qs_after["questions"][0]["answers"][0]["changed"], false,
+        "re-confirmed answer should no longer be marked changed: {qs_after}"
+    );
+}

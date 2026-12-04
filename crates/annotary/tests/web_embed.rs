@@ -356,3 +356,71 @@ fn parts_end_on_character_boundaries() {
     assert_eq!(cuts(&bytes, 4), vec![(0, 4), (4, 8), (8, 10)]);
     assert_eq!(cuts(&[], 4), vec![(0, 0)]);
 }
+
+// #102: an embedded site page over PART_MAX renders the same bytes for every part.
+#[test]
+fn embed_site_over_part_max_succeeds_on_part_1() {
+    let ts = TestServer::start();
+    let index = "<!doctype html><html><head><title>Home</title></head><body><h1>Hi</h1></body></html>";
+    let h = upload(&ts, index.as_bytes());
+    let (s, d) = ts.post(
+        "/api/v1/docs",
+        Some(&ts.owner_token),
+        &json!({
+            "vault": "notes",
+            "name": "bigsite",
+            "kind": "site",
+            "entry_path": "index.html",
+            "md_hash": h,
+            "manifest": [{ "ref": "index.html", "hash": h, "type": "text/html" }],
+        }),
+    );
+    assert_eq!(s, 201, "{d}");
+    let doc_id = d["id"].as_str().unwrap();
+
+    let body_text = "word ".repeat(350);
+    for i in 0..55 {
+        let (st, r) = ts.post(
+            &format!("/api/v1/docs/{doc_id}/threads"),
+            Some(&ts.owner_token),
+            &json!({
+                "subject": "html_page",
+                "path": "index.html",
+                "body": format!("Thread {i}: {body_text}"),
+            }),
+        );
+        assert_eq!(st, 201, "thread {i}: {r}");
+    }
+
+    let r0 = ureq::get(format!("{}/d/{doc_id}", ts.url))
+        .header("Authorization", format!("Bearer {}", ts.owner_token))
+        .header("Accept", "text/html")
+        .header("X-Annotary-Embed", "1")
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .unwrap();
+    assert_eq!(r0.status().as_u16(), 206);
+    let parts: usize = r0.headers().get("x-annotary-parts").unwrap().to_str().unwrap().parse().unwrap();
+    assert!(parts >= 2);
+    let etag = r0.headers().get("x-annotary-etag").unwrap().to_str().unwrap().to_string();
+
+    let r1 = ureq::get(format!("{}/d/{doc_id}", ts.url))
+        .header("Authorization", format!("Bearer {}", ts.owner_token))
+        .header("Accept", "text/html")
+        .header("X-Annotary-Embed", "1")
+        .header("X-Annotary-Part", "1")
+        .header("X-Annotary-Etag", &etag)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .unwrap();
+    assert_eq!(
+        r1.status().as_u16(),
+        206,
+        "part 1 should return 206, got {} (etag mismatch caused by open_session minting a fresh random token per request)",
+        r1.status()
+    );
+}

@@ -381,7 +381,7 @@ fn render_page(
     // ADR 0003: a site shows its pages in a sandboxed frame on the content origin, in the review
     // workbench (`site_workbench`); it has no Markdown render.
     let site = doc.kind == annotary_store::DocKind::Site;
-    let session = if site { Some(super::sandbox::open_session(st, auth, &doc, Some(number))?) } else { None };
+    let session = if site { Some(super::sandbox::page_session(st, auth, &doc, Some(number))?) } else { None };
     let html = if site {
         String::new()
     } else {
@@ -401,7 +401,6 @@ fn render_page(
     };
     let log = st.store.actions(&doc.id)?;
     let members = ui::members_by_handle(st)?;
-    let seq = st.store.last_seq()?;
     let mut items = items(&threads, &auth.0.member_id);
     set_occ(st, &mut items, &v.md_hash)?; // CMD-7
     // ---- ticket 11: what the viewer may do ----
@@ -414,6 +413,9 @@ fn render_page(
     // ---- CMD-23: the viewer's Web settings, read in the same response (the first paint is final) ----
     let prefs = WebPrefs::load(st, auth, headers)?;
     let times = prefs.times();
+    // After every write this render makes (the Web Device on first use, the site's session), so
+    // the next request renders the same bytes.
+    let seq = st.store.last_seq()?;
     // ---- Questions: the Version's and the Threads', with their Answers as of this Version ----
     let shown = super::questions::shown(st, &doc, v, &threads)?;
     let qcx = super::qview::Ctx { me: &auth.0.handle, can_answer: can_comment && number == head };

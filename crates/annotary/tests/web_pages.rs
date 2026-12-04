@@ -393,3 +393,21 @@ fn pages_sign_a_loopback_browser_in_without_a_password_and_redirect_to_login_wit
     assert_eq!(status, 200);
     assert!(body.contains("name=\"password\""));
 }
+
+// #101: an overflowing `since` duration is a usage error (400), never a panic or a wrapped time.
+#[test]
+fn list_since_overflowing_duration_is_400() {
+    let ts = TestServer::start();
+    let resp = ureq::get(format!("{}/?since=99999999999999999w", ts.url))
+        .header("Accept", "text/html")
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .expect("GET /?since=99999999999999999w should return 400, not panic and drop connection");
+    assert_eq!(resp.status().as_u16(), 400);
+
+    let now = annotary_store::time::parse("2026-08-18T10:00:00.000Z").unwrap();
+    let res = annotary::cli::docref::parse_since("99999999999999999w", now);
+    assert!(res.is_err(), "expected error for overflowing duration, got {res:?}");
+}

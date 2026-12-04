@@ -339,7 +339,7 @@ fn site_sides(
         })
         .collect();
     let side = |v: &VersionView| -> Result<String, ApiError> {
-        let s = super::sandbox::open_session(st, auth, doc, Some(v.number))?;
+        let s = super::sandbox::page_session(st, auth, doc, Some(v.number))?;
         let base = s["base_url"].as_str().unwrap_or("").to_string();
         let pages = annotary_store::site::pages(&v.manifest);
         let has = pages.contains(&first);

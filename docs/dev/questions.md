@@ -36,7 +36,7 @@ leaves them out, and the server never writes Markdown. Why each choice: `docs/de
   their latest row for the key (`option` NULL = withdrawn). `digest` is the Question's on the head
   answered, for `changed`. `PUT /api/v1/docs/{id}/questions/{key}/answer {option, version}`
   (`comment`): a table key on the head and undecided there (409 `decided`), or a Thread that asks one
-  (its id or label); the same Answer again writes nothing; `version` must be the head (409
+  (its id or label); sending the same Answer again writes nothing unless the Question's digest has changed since (in which case it writes a new row on the head so the Answer is no longer `changed`); `version` must be the head (409
   `not_head`). Appends `question.answered {key, option, version}` and bumps the activity; it has no
   `wait` word, so `wait`'s default never wakes on it, and it is never a mention.
   `GET …/questions[?version=N]` answers `Shown` JSON (`server/questions.rs` has the shape); on an

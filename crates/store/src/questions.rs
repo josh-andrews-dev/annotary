@@ -201,8 +201,8 @@ impl Store {
     /// Set `by`'s Answer to Question `key` (`option` `None` withdraws it) on the head, which must
     /// be `version`. A Document Question must be on the head and undecided there, and `option`
     /// one of its ids or [`OTHER`]; a Thread's Question (`t7`) takes an id or one of its labels
-    /// (ignoring case). The same Answer again writes nothing. Appends `question.answered {key,
-    /// option, version}`.
+    /// (ignoring case). The same Answer again writes nothing, unless the Question's digest changed
+    /// since it was given. Appends `question.answered {key, option, version}`.
     pub fn answer(
         &self,
         by: &str,
@@ -215,7 +215,8 @@ impl Store {
     }
 
     /// [`Store::answer`] with the words of the Answer (`note`, at most [`NOTE_MAX`] characters;
-    /// withdrawing takes none). The same Option and note again writes nothing.
+    /// withdrawing takes none). The same Option and note again writes nothing, unless the
+    /// Question's digest changed since.
     pub fn answer_with_note(
         &self,
         by: &str,
@@ -299,15 +300,17 @@ impl Store {
                     (key.to_string(), option, Some(question.digest.clone()))
                 }
             };
-            let current: Option<(Option<String>, Option<String>)> = tx
+            let current: Option<(Option<String>, Option<String>, Option<String>)> = tx
                 .query_row(
-                    "SELECT option, note FROM answers WHERE doc_id = ?1 AND key = ?2 AND member_id = ?3 ORDER BY seq DESC LIMIT 1",
+                    "SELECT option, note, digest FROM answers WHERE doc_id = ?1 AND key = ?2 AND member_id = ?3 ORDER BY seq DESC LIMIT 1",
                     params![doc_id, key, by],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            let (was, was_note) = current.unwrap_or((None, None));
-            if was == option && (option.is_none() || was_note == note) {
+            let (was, was_note, was_digest) = current.unwrap_or((None, None, None));
+            // The same Option given against an older wording of the Question is a confirmation of
+            // the current one: it is recorded, so the Answer is no longer `changed`.
+            if was == option && (option.is_none() || (was_note == note && was_digest == digest)) {
                 return Ok(AnswerOutcome { key, option, changed: false, version: head });
             }
             let now = time::now();

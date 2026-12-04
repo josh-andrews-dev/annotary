@@ -668,3 +668,78 @@ fn a_parked_long_poll_re_checks_access_when_it_wakes() {
     assert_eq!(status, 401, "{b}");
 }
 // ---- end CMD-8 ----
+
+// #106: an open SSE stream reports a Document's current name and Vault after renames.
+#[test]
+fn sse_reports_updated_doc_and_vault_names_after_renames() {
+    let ts = TestServer::start();
+    let h1 = upload(&ts, &ts.owner_token, b"# v1\n");
+    let (s, d) = ts.post(
+        "/api/v1/docs",
+        Some(&ts.owner_token),
+        &json!({ "vault": "notes", "name": "draft", "md_hash": h1, "manifest": [] }),
+    );
+    assert_eq!(s, 201);
+    let doc_id = d["id"].as_str().unwrap().to_string();
+
+    let resp = ureq::get(format!("{}/api/v1/events?since=0", ts.url))
+        .header("Authorization", format!("Bearer {}", ts.owner_token))
+        .header("Accept", "text/event-stream")
+        .config()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .call()
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+
+    let mut reader = BufReader::new(resp.into_body().into_reader());
+    let mut read_event = || -> (String, Value) {
+        let mut ev_type = String::new();
+        let mut data = String::new();
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).unwrap();
+            assert!(n > 0, "SSE stream closed unexpectedly");
+            let l = line.trim_end_matches(['\r', '\n']);
+            if l.is_empty() {
+                if !data.is_empty() {
+                    return (ev_type, serde_json::from_str(&data).unwrap());
+                }
+                continue;
+            }
+            if let Some(v) = l.strip_prefix("event:") {
+                ev_type = v.trim().to_string();
+            } else if let Some(v) = l.strip_prefix("data:") {
+                data.push_str(v.trim());
+            }
+        }
+    };
+
+    loop {
+        let (et, val) = read_event();
+        if et == "document.created" && val["doc"] == doc_id {
+            assert_eq!(val["name"], "draft");
+            assert_eq!(val["vault"], "notes");
+            break;
+        }
+    }
+
+    let (sv, _) = ts.post("/api/v1/vaults/notes/rename", Some(&ts.owner_token), &json!({ "name": "published" }));
+    assert_eq!(sv, 200);
+    let h2 = upload(&ts, &ts.owner_token, b"# v2\n");
+    let (sp, _) = ts.post(
+        &format!("/api/v1/docs/{doc_id}/versions"),
+        Some(&ts.owner_token),
+        &json!({ "name": "final", "md_hash": h2, "manifest": [] }),
+    );
+    assert_eq!(sp, 201);
+
+    loop {
+        let (et, val) = read_event();
+        if et == "version.pushed" && val["doc"] == doc_id && val["payload"]["version"] == 2 {
+            assert_eq!(val["name"].as_str(), Some("final"), "SSE event reported stale Document name: {val}");
+            assert_eq!(val["vault"].as_str(), Some("published"), "SSE event reported stale Vault name: {val}");
+            break;
+        }
+    }
+}
