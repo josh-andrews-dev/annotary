@@ -175,10 +175,10 @@ pub fn parse_since(text: &str, now: jiff::Timestamp) -> CliResult<String> {
     {
         let secs = match unit {
             "s" => n,
-            "m" => n * 60,
-            "h" => n * 3600,
-            "d" => n * 86_400,
-            "w" => n * 7 * 86_400,
+            "m" => n.checked_mul(60).ok_or_else(bad)?,
+            "h" => n.checked_mul(3600).ok_or_else(bad)?,
+            "d" => n.checked_mul(86_400).ok_or_else(bad)?,
+            "w" => n.checked_mul(7 * 86_400).ok_or_else(bad)?,
             _ => return Err(bad()),
         };
         let then = now.checked_sub(jiff::SignedDuration::from_secs(secs)).map_err(|_| bad())?;
