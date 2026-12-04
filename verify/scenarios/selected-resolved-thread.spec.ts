@@ -9,7 +9,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from '@playwright/test';
-import { URL, cli, cliJson, documents, expect, openDoc, shot } from '../lib';
+import { URL, cli, cliJson, documents, expect, isSite, openDoc, shot } from '../lib';
 
 /** The first plain paragraph of a Document (1-based line number, its text), skipping what the
  *  page does not render as a paragraph of its own: YAML front matter, fenced code, an HTML block,
@@ -85,8 +85,9 @@ test('a Thread another Member resolves while selected stays on screen, marked re
   const token = added.json.token as string;
   expect(token).toBeTruthy();
 
-  // A real Document with a paragraph to anchor on.
+  // A real Markdown Document with a paragraph to anchor on: an HTML site's pull has no `.md` file.
   const found = documents()
+    .filter((d) => !isSite(d.id))
     .map((d) => ({ doc: d, p: firstParagraph(d.id) }))
     .find((x) => x.p !== null);
   expect(found, 'the copy has a Document with a plain paragraph').toBeTruthy();
