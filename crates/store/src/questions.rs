@@ -299,15 +299,17 @@ impl Store {
                     (key.to_string(), option, Some(question.digest.clone()))
                 }
             };
-            let current: Option<(Option<String>, Option<String>)> = tx
+            let current: Option<(Option<String>, Option<String>, Option<String>)> = tx
                 .query_row(
-                    "SELECT option, note FROM answers WHERE doc_id = ?1 AND key = ?2 AND member_id = ?3 ORDER BY seq DESC LIMIT 1",
+                    "SELECT option, note, digest FROM answers WHERE doc_id = ?1 AND key = ?2 AND member_id = ?3 ORDER BY seq DESC LIMIT 1",
                     params![doc_id, key, by],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            let (was, was_note) = current.unwrap_or((None, None));
-            if was == option && (option.is_none() || was_note == note) {
+            let (was, was_note, was_digest) = current.unwrap_or((None, None, None));
+            // The same Option given against an older wording of the Question is a confirmation of
+            // the current one: it is recorded, so the Answer is no longer `changed`.
+            if was == option && (option.is_none() || (was_note == note && was_digest == digest)) {
                 return Ok(AnswerOutcome { key, option, changed: false, version: head });
             }
             let now = time::now();
