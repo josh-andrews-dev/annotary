@@ -229,6 +229,31 @@ test('another Member\'s pin arrives live in the rail and the frame', async ({ pa
   await expect.poll(async () => (await got(f, 'cd-site-show-pins')).at(-1)?.pins?.length).toBe(0);
 });
 
+// spec: S53-05
+test('a frame that is ready before the page\'s script starts still gets the live pins', async ({ page }) => {
+  // The page's scripts start on their first animation frame; hold that until the frame's bridge has
+  // announced itself, which is the order a slow parent and a fast frame load in.
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    let seen = false;
+    const held: FrameRequestCallback[] = [];
+    const raf = window.requestAnimationFrame.bind(window);
+    window.addEventListener('message', (e) => {
+      if (seen || !e.data || e.data.type !== 'cd-site-ready') return;
+      seen = true;
+      setTimeout(() => held.splice(0).forEach((cb) => raf(cb)), 50);
+    }, true);
+    window.requestAnimationFrame = (cb) => { if (seen) return raf(cb); held.push(cb); return 0; };
+  });
+  const site = seedSite('late-site');
+  const f = await openSite(page, `${harness().url}/d/${site.id}`);
+  await page.waitForSelector('.cd-app.cd-live', { timeout: 10_000 });
+  await spy(f);
+  cli(harness().agent, ['thread', 'new', site.id, '--page', 'index.html', '--selector', '#hero', '--quote', 'Notes that stay on your own devices', '-m', 'Shorter?']);
+  await expect(page.locator('.cd-thread[data-t="t1"]')).toBeVisible();
+  await expect.poll(async () => (await got(f, 'cd-site-show-pins')).at(-1)?.pins?.map((p: any) => p.selector)).toEqual(['#hero']);
+});
+
 // spec: S53-06
 test('the content session is renewed before it expires and the page reopens on the new one', async ({ page }) => {
   const site = seedSite('renew-site');
