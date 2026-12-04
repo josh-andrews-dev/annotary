@@ -8,7 +8,7 @@
   if (window.__annotarySite || window.parent === window) return;
 
   const V = 1;
-  const TYPES = ['cd-site-set-mode', 'cd-site-show-pins', 'cd-site-scroll-to', 'cd-site-clear-pins'];
+  const TYPES = ['cd-site-hello', 'cd-site-set-mode', 'cd-site-show-pins', 'cd-site-scroll-to', 'cd-site-clear-pins'];
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'ANNOTARY-OVERLAY']);
   const BLOCKED_TEXT = 'External links are disabled during review.';
 
@@ -325,7 +325,9 @@
     if (e.source !== window.parent) return;
     const d = e.data;
     if (!d || typeof d !== 'object' || typeof d.type !== 'string' || !TYPES.includes(d.type)) return;
-    if (d.type === 'cd-site-set-mode') setMode(d.mode);
+    // The parent's listener may start after this page's ready: its hello asks for it again.
+    if (d.type === 'cd-site-hello') { if (isReady) ready(); }
+    else if (d.type === 'cd-site-set-mode') setMode(d.mode);
     else if (d.type === 'cd-site-clear-pins') { shown = []; drawPins(); }
     else if (d.type === 'cd-site-show-pins') {
       overlay();

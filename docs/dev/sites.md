@@ -63,7 +63,8 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
 - **Bridge protocol** (`cd-site-*`, `v: 1`, `postMessage` to `window.parent` with `'*'`, page
   content only): out `ready {path, route, title, mode}`, `page-change {path, route, title}`,
   `pin {pin}`, `selection {pin}`, `mode {mode}`, `blocked {href}`; in (only from
-  `window.parent`) `set-mode {mode}`, `show-pins {pins: [{id, selector, quote?, label}]}`,
+  `window.parent`) `hello` (answered with `ready` again once the page is ready: the parent's
+  listener can start after the frame's one `ready`), `set-mode {mode}`, `show-pins {pins: [{id, selector, quote?, label}]}`,
   `scroll-to {selector?, quote?}`, `clear-pins`. A pin is `{path, route, selector, tag_name, text,
   point {x, y} (permille), quote {exact, prefix, suffix}, rect}`, which is what
   `POST …/threads {subject: html_pin}` takes (less `rect`). Links under the prefix keep
@@ -97,7 +98,7 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   `cd-site-scroll-to`; `cd-site-pin` / `cd-site-selection` in Comment mode open
   `cd.openComposer({kind: 'site', label, json})` (`app.js` posts `json` with the body and the head);
   `cd-site-blocked` is a toast. A card click on another page loads it (`?review=1`, the pin's
-  route) and scrolls when it is ready. A MutationObserver on `#cd-doc` re-filters and re-sends the
+  route) and scrolls when it is ready. Once its listener is up it sends `cd-site-hello`, so a frame that was ready first reports again. A MutationObserver on `#cd-doc` re-filters and re-sends the
   pins after every card change (live events included). Keys on `window` in capture, before
   `app.js`: `i` / `c`, `]` (the rail; `app.js` reads `]` as newer Version elsewhere), `esc` leaves
   Comment mode. The session is renewed 90 s before `expires_at` (13 minutes when the clock

@@ -285,6 +285,8 @@
           break;
       }
     });
+    // The frame may have loaded and sent its one ready before this listener existed: ask again.
+    send('cd-site-hello');
 
     /* ---------- the site bar ---------- */
     function setMode(m, fromFrame) {
