@@ -236,6 +236,20 @@ fn a_site_questions_thread_is_a_page_thread() {
     assert_eq!(q["questions"][0]["thread"], t["id"], "{q}");
 }
 
+// #108: the bridge goes first inside `<head>`, past an earlier `<header` substring.
+#[test]
+fn inject_bridge_finds_head_after_earlier_header_substring() {
+    use annotary::server::sandbox::inject_bridge;
+    let html = "<!doctype html>\n<!-- <header> placeholder -->\n<html><head><title>T</title><script>init()</script></head><body></body></html>";
+    let out = inject_bridge(html, "tok123");
+    let head_pos = out.find("<head>").unwrap();
+    let script_pos = out.find("<script src=\"/s/tok123/_annotary/bridge.js\"></script>").unwrap();
+    assert!(
+        script_pos == head_pos + "<head>".len(),
+        "bridge script should be inserted immediately after <head>, got: {out}"
+    );
+}
+
 // #102: a site's Document and Compare pages render the same bytes on every request, from the
 // first one on (an embed answer in parts re-renders the page for each part).
 #[test]

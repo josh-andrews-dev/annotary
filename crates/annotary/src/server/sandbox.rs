@@ -249,14 +249,12 @@ async fn file(
 pub fn inject_bridge(html: &str, token: &str) -> String {
     let tag = format!("<script src=\"/s/{token}/{BRIDGE_PATH}\"></script>");
     let lower = html.to_ascii_lowercase();
+    // The first `needle` that is the whole tag name (`<head`, never `<header>`), past its `>`.
     let after = |needle: &str| -> Option<usize> {
-        let i = lower.find(needle)?;
-        let rest = &lower[i..];
-        // `<head` must be the element, not `<header>`.
-        if needle == "<head" && !rest[5..].starts_with(['>', ' ', '\t', '\n', '\r']) {
-            return None;
-        }
-        Some(i + rest.find('>')? + 1)
+        let (i, _) = lower
+            .match_indices(needle)
+            .find(|(i, _)| lower[i + needle.len()..].starts_with(['>', ' ', '\t', '\n', '\r', '\x0c', '/']))?;
+        Some(i + lower[i..].find('>')? + 1)
     };
     let at = after("<head").or_else(|| after("<html")).or_else(|| after("<!doctype")).unwrap_or(0);
     format!("{}{tag}{}", &html[..at], &html[at..])
