@@ -151,3 +151,79 @@ test("the list's top bar keeps its wrap rules, and a site's header holds one row
   expect(hdr!.height, "the site's header wraps").toBeLessThanOrEqual(60);
   await expect(page.locator('#cd-line .cd-name')).toHaveAttribute('title', siteName);
 });
+
+/** The header's parts (looking through `display: contents` wrappers and into the Name's line) whose
+ *  boxes overlap another part's. */
+async function overlaps(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const items: { name: string; r: DOMRect }[] = [];
+    const walk = (el: Element) => {
+      for (const c of Array.from(el.children)) {
+        // the Name's line is looked into whatever its display: its parts must not overflow it
+        if (getComputedStyle(c).display === 'contents' || c.id === 'cd-line' || c.classList.contains('cd-namebox')) walk(c);
+        else {
+          const r = c.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) items.push({ name: c.id || c.className, r });
+        }
+      }
+    };
+    walk(document.querySelector('header.cd-hdr')!);
+    const out: string[] = [];
+    for (let i = 0; i < items.length; i++)
+      for (let j = i + 1; j < items.length; j++) {
+        const a = items[i].r, b = items[j].r;
+        const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (x > 1 && y > 1) out.push(`${items[i].name} / ${items[j].name}`);
+      }
+    return out;
+  });
+}
+
+const scrollsSideways = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+
+/** Every wide band, its edges included: where the row's fixed parts do not all fit, they wrap. */
+const ALL_WIDE = [850, 1000, 1100, 1194, 1366, 1440, 1800, 2200];
+
+/** A Document in a Vault with a long name, deleted (the header gains `deleted` and Restore). */
+function seedDeletedInLongVault(): string {
+  const vault = 'engineering-design-reviews-and-decisions';
+  cli(harness().owner, ['vault', 'create', vault]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-web-doc-'));
+  const name = 'deleted-' + NAMES.unbroken.slice(0, 100);
+  fs.writeFileSync(path.join(dir, `${name}.md`), MD + DECISIONS);
+  const out = cli(harness().owner, ['push', `${name}.md`, '--vault', vault], dir);
+  const id = new RegExp(`^${name}\\t(\\S+)\\tv1`, 'm').exec(out)![1];
+  cli(harness().owner, ['delete', id]);
+  return id;
+}
+
+// spec: S55-04
+test('the parts of a wide header never overlap: a long Vault, a deleted Document', async ({ page }) => {
+  const id = seedDeletedInLongVault();
+  for (const width of ALL_WIDE) {
+    await openDoc(page, id, { width });
+    await expect(page.locator('#cd-restore')).toBeVisible();
+    expect.soft(await overlaps(page), `${width} px`).toEqual([]);
+    expect.soft(await scrollsSideways(page), `${width} px: scrolls sideways`).toBe(false);
+  }
+});
+
+test.describe('on an iPad', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  });
+
+  // spec: S55-04
+  test('the "Open in Annotary" chip and a long Name never overlap the controls', async ({ page }) => {
+    const id = seedBusy('ipad-' + NAMES.words.slice(0, 110), true);
+    for (const width of ALL_WIDE) {
+      await openDoc(page, id, { width });
+      await expect(page.locator('#cd-openapp')).toBeVisible();
+      expect.soft(await overlaps(page), `${width} px`).toEqual([]);
+      expect.soft(await scrollsSideways(page), `${width} px: scrolls sideways`).toBe(false);
+    }
+  });
+});
