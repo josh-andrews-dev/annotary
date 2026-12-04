@@ -271,7 +271,8 @@ impl Filter {
     }
 }
 
-/// Per-response caches for the lookups that dress an event up (handles, Documents).
+/// Per-scan caches for the lookups that dress an event up (handles, Documents). [`scan`] clears
+/// them, so a stream or a long-poll that wakes again reads names renamed since.
 struct Enricher {
     st: AppState,
     handles: HashMap<String, Option<String>>,
@@ -413,6 +414,8 @@ fn scan(
     head: i64,
     limit: usize,
 ) -> Result<(Vec<Value>, i64, bool), ApiError> {
+    en.handles.clear();
+    en.docs.clear();
     let rows = st.store.events_page(&EventQuery {
         since,
         until: head,
