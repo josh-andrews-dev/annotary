@@ -263,6 +263,13 @@ details.cd-orphaned .cd-thread{background:var(--cd-dim)}
   /* a long Document name gives way (its full text is the title) rather than wrapping the row */
   .cd-hdr:not(.cd-hdr-nav) .cd-name{max-width:16em;overflow:hidden;text-overflow:ellipsis}
 }
+@container cd (min-width: 850px){
+  /* The Document header's Name gives way before the row wraps. A wrapping flex row places each item
+     at its flex basis, so the line's basis is small and it grows back to its content (max-width);
+     the controls wrap only when they alone cannot fit. */
+  #cd-line{flex:100 1 0;min-width:7em;max-width:max-content;flex-wrap:nowrap}
+  #cd-line .cd-name{overflow:hidden;text-overflow:ellipsis;min-width:0}
+}
 /* a small laptop: tighter gaps keep Compare and the Actions on the one row */
 @container cd (min-width: 1100px) and (max-width: 1365.98px){
   .cd-hdr{gap:10px 8px;padding:8px 16px}

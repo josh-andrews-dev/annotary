@@ -6,7 +6,13 @@
 running number inside that ticket. Each line is `- STT-nn — one-phrase description (spec ref)`.
 The ids come from the "From [ticket]" bullets of the test-strategy ticket
 (the spec's Testing section) and the spec's decisions; the
-`## Stories` section at the end maps every numbered story of the spec (1–179) to the ids that
+`## A long Document Name on one header row (#112)
+
+- S55-01 — from 1100 px up (one width in each band of the wide header: 1100, 1366, 1440, 1800, 2200) a Document whose Name is over 120 characters, of words or one unbroken word, keeps the header one row (at most 60 px) with Compare, the status line, History and the Action buttons on the Name's row: the Name is cut with an ellipsis and keeps its full text in `title` (story 174)
+- S55-02 — below 850 px the header keeps its narrow one-line form with a long Name: one 52 px row, the rest in the tap-to-open overlay, the Name cut (story 174)
+- S55-03 — the list's top bar stays one row at 1440 px and keeps wrapping below 850 px, and a site whose Name is long keeps its header one row at 1440 px (story 174)
+
+## Stories` section at the end maps every numbered story of the spec (1–179) to the ids that
 cover it, and `## Deferred` lists, with reasons, what Phase 1 does not automate.
 
 **How a test names its ids.** Put a marker line next to the test — the checker greps for the
@@ -899,7 +905,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 
 - 172 — a Member's avatar (an animated SVG with a static fallback, or a picture) next to their name → S41-01, S41-02, S41-03, S41-04, S41-05, S41-06, S41-07, S41-08, S41-09, S41-10
 - 173 — an owner clears any Member's avatar → S41-04, S41-10
-- 174 — the margin-note visual refresh (the tie, live wash, mention tags, reduced motion, AA palettes) → S42-01, S42-02, S42-03, S42-04, S42-05, S42-06, S42-07, S42-08, S42-09, S42-10, S42-11, S42-12, S43-02, S43-03
+- 174 — the margin-note visual refresh (the tie, live wash, mention tags, reduced motion, AA palettes) → S42-01, S42-02, S42-03, S42-04, S42-05, S42-06, S42-07, S42-08, S42-09, S42-10, S42-11, S42-12, S43-02, S43-03, S55-01, S55-02, S55-03
 - 175 — a selected Thread stays on screen, marked resolved, until the person moves on → S47-01, S47-02, S47-03, S47-04, S47-05
 - 176 — copy a Document's link from its page → S48-01
 - 177 — comment on the whole Document from its page → S48-02
