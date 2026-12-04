@@ -320,3 +320,20 @@ fn api_login_via(app: &axum::Router, peer: &str, client: &str, password: &str) -
     )
 }
 // ---- end CMD-17 ----
+
+// #105: a `next` holding a control character is not a Location; the sign-in falls back to `/`.
+#[test]
+fn login_next_with_control_char_falls_back_to_root_redirect() {
+    let ts = TestServer::start();
+    let mut resp = ureq::get(format!("{}/login?next=/d/foo%0abar", ts.url))
+        .header("Authorization", format!("Bearer {}", ts.owner_token))
+        .config()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .unwrap();
+    let st = resp.status();
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    assert!(st.is_redirection(), "expected redirect for GET /login?next=/d/foo%0abar, got {st}: {body:?}");
+}

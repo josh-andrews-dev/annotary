@@ -57,10 +57,19 @@ fn wants_html(req: &Request) -> bool {
     req.headers().get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/html"))
 }
 
-/// A safe `next` target: a same-origin absolute path (never `//host` or a full URL).
+/// A safe `next` target: a same-origin absolute path (never `//host` or a full URL) of visible
+/// ASCII only, since it becomes the `Location` header (a control character there is a 500).
 fn safe_next(next: Option<&str>) -> String {
     match next.map(str::trim) {
-        Some(n) if n.starts_with('/') && !n.starts_with("//") && !n.contains("\\") && n != "/login" => n.to_string(),
+        Some(n)
+            if n.starts_with('/')
+                && !n.starts_with("//")
+                && !n.contains("\\")
+                && n != "/login"
+                && n.bytes().all(|b| b.is_ascii_graphic()) =>
+        {
+            n.to_string()
+        }
         _ => "/".to_string(),
     }
 }
