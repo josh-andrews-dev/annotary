@@ -360,3 +360,44 @@ test('Discuss in Thread on a Question of another page opens that page, and its T
   await siteFrame(page, 'pricing.html');
   await expect(page.locator('.cd-thread[data-t="t1"] .cd-editor-reply')).toBeVisible();
 });
+
+// #103: a Decision chip for a #fragment of the page already shown keeps the frame ready, so pin
+// jumps and pins keep working on that page.
+test('same-page hash Decision chip keeps ready=true and pin jumps working', async ({ page }) => {
+  const site = seedSite('samepage-hash-site');
+  cli(harness().owner, [
+    'thread', 'new', site.id,
+    '--page', 'pricing.html',
+    '--selector', '#pro h3',
+    '--quote', 'Pro',
+    '-m', 'Check pro tier',
+  ]);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${harness().url}/d/${site.id}`);
+  await page.waitForSelector('.cd-app.cd-sitepage.cd-ready');
+  await siteFrame(page, 'index.html');
+
+  // Navigate to pricing.html so cd-site-ready fires after site.js boots
+  await page.locator('#cd-pgbtn').click();
+  await page.locator('.cd-pgitem[data-page="pricing.html"]').click();
+  const f = await siteFrame(page, 'pricing.html');
+  await spy(f);
+
+  // Baseline: clicking the pin card sends cd-site-scroll-to (count = 1)
+  await page.locator('.cd-thread[data-t="t1"] .cd-row').click();
+  await expect.poll(async () => (await got(f, 'cd-site-scroll-to')).length).toBe(1);
+
+  // Open Decisions tab and click D2's same-page hash chip ("pricing.html#billing")
+  await page.locator('#cd-tab-dec').click();
+  await page.locator('.cd-dpage[data-page="pricing.html#billing"]').click();
+  await expect(page.locator('#cd-route')).toHaveText('#billing');
+
+  // Confirm iframe did not reload
+  expect((await got(f, 'cd-site-scroll-to')).length).toBe(1);
+
+  // Switch back to Threads tab and click the pin card again: should send a 2nd scroll-to
+  await page.locator('#cd-tab-threads').click();
+  await page.locator('.cd-thread[data-t="t1"] .cd-row').click();
+  await expect.poll(async () => (await got(f, 'cd-site-scroll-to')).length, { timeout: 1500 }).toBe(2);
+});
