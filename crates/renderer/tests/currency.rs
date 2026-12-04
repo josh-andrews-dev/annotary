@@ -2,7 +2,9 @@
 //! by a digit, applied before the render (`html::escape_currency_math`).
 
 use annotary_renderer::html::{CURRENCY_PASSES, escape_currency_math};
-use annotary_renderer::{MIN_RENDERER_VERSION, Options, RENDERER_VERSION, is_current, render, render_html, title};
+use annotary_renderer::{
+    MIN_RENDERER_VERSION, Options, RENDERER_VERSION, is_current, parse_version, render, render_html, title,
+};
 
 const COOKIES: &str =
     "Your ingredient cost per pack is maybe $1.00–1.25 (a 24-pack batch is 72 cookies out of a ~$120 shop), so...";
@@ -91,8 +93,9 @@ fn crafted_nested_dollars_stop_at_the_pass_cap() {
 // spec: S44-04
 #[test]
 fn renders_before_the_dollar_rule_are_not_current() {
-    assert_eq!(RENDERER_VERSION, "1.1.0");
-    assert_eq!(MIN_RENDERER_VERSION, "1.1.0");
+    // Later fixes raise both; neither may drop below the dollar rule.
+    assert!(parse_version(RENDERER_VERSION) >= parse_version("1.1.0"));
+    assert!(parse_version(MIN_RENDERER_VERSION) >= parse_version("1.1.0"));
     assert!(!is_current(Some("1.0.0")));
     assert!(is_current(Some(RENDERER_VERSION)));
 }

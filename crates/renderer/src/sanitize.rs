@@ -573,12 +573,11 @@ fn emit_tag(tag: &OpenTag, policy: &Policy, manifest: &Manifest<'_>, out: &mut S
                     }
                     value = Some(url);
                 }
-                Target::External => {
+                Target::External | Target::AsWritten => {
                     if !url_allowed(v, media) {
                         continue;
                     }
                 }
-                Target::AsWritten => {}
             }
         }
         attrs.push((an.to_string(), value));

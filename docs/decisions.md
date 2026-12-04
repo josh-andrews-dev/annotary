@@ -650,3 +650,12 @@ Question's place because the table is enough to find them and the prose stays th
 opening the Question's Thread only when clicked; rejected opening a Thread on Other because most
 reasons fit a note. A site's Question Thread is a page Thread on its page (the store took only span
 Threads, which a site refuses).
+
+## 2026-12-03: renderer 1.1.1, URLs judged as a browser reads them
+
+Chose to classify and allow a link or media URL on what a browser's URL parser sees (ends trimmed of
+C0 controls and spaces, tab/LF/CR removed) and to check every non-Asset `href`/`src` the renderer
+emits, including targets that resolve as written; rejected stripping those characters from the
+output because the check, not a rewrite, is what keeps the scheme honest. Chose to raise
+`MIN_RENDERER_VERSION` to 1.1.1 with `RENDERER_VERSION` so stored HTML from 1.1.0 renders again on
+read; rejected leaving old renders as they are because they can hold the links this fix refuses.
