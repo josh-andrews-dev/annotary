@@ -550,12 +550,11 @@ impl<'a> Writer<'a> {
                         push_attr(&mut s, "data-ref", &a.reference);
                     }
                     Target::Asset(a) => push_attr(&mut s, "href", &a.url().unwrap_or_default()),
-                    Target::External => {
+                    Target::External | Target::AsWritten => {
                         if url_allowed(&dest_url, false) {
                             push_attr(&mut s, "href", &dest_url);
                         }
                     }
-                    Target::AsWritten => push_attr(&mut s, "href", &dest_url),
                 }
                 if !title.is_empty() {
                     push_attr(&mut s, "title", &title);
@@ -778,10 +777,10 @@ impl<'a> Writer<'a> {
                 }
             }
             Target::External | Target::AsWritten => {
-                let allowed = matches!(target, Target::AsWritten) || url_allowed(&info.dest, true);
                 if !self.embeds {
+                    // A link here, so the media-only `data:` allowance does not apply.
                     let text = if alt.trim().is_empty() { info.dest.as_str() } else { alt };
-                    if allowed {
+                    if url_allowed(&info.dest, false) {
                         link(&mut s, &info.dest, text);
                     } else {
                         escape_text(text, &mut s);
@@ -789,7 +788,7 @@ impl<'a> Writer<'a> {
                     return s;
                 }
                 s.push_str("<img");
-                if allowed {
+                if url_allowed(&info.dest, true) {
                     push_attr(&mut s, "src", &info.dest);
                 }
                 push_attr(&mut s, "alt", alt);

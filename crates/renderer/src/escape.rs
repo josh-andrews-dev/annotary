@@ -1,6 +1,8 @@
 //! HTML escaping and the one placeholder shape shared by the Markdown writer and the raw-HTML
 //! sanitizer.
 
+use std::borrow::Cow;
+
 /// Escape text content: `& < > "`.
 pub fn escape_text(s: &str, out: &mut String) {
     for c in s.chars() {
@@ -54,9 +56,23 @@ pub fn push_missing_placeholder(out: &mut String, reference: &str, alt: &str) {
     out.push_str("</span>");
 }
 
-/// The scheme of a URL as written (lower-cased), when it has one before any `/`, `?`, `#`.
+/// A URL as a browser's URL parser reads it before looking for a scheme: C0 controls and spaces
+/// trimmed from both ends, every tab, LF and CR removed. Judge a scheme on this, never on the
+/// bytes as written (`java<TAB>script:` is `javascript:` to a browser).
+pub fn browser_view(url: &str) -> Cow<'_, str> {
+    let t = url.trim_matches(|c: char| c <= ' ');
+    if t.contains(['\t', '\n', '\r']) {
+        Cow::Owned(t.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect())
+    } else {
+        Cow::Borrowed(t)
+    }
+}
+
+/// The scheme of a URL as a browser reads it (lower-cased), when it has one before any `/`, `?`,
+/// `#`.
 pub fn scheme_of(url: &str) -> Option<String> {
-    let t = url.trim();
+    let seen = browser_view(url);
+    let t = seen.trim();
     let colon = t.find(':')?;
     let scheme = &t[..colon];
     if scheme.is_empty() || t[..colon].contains(['/', '?', '#']) {
@@ -72,12 +88,13 @@ pub fn scheme_of(url: &str) -> Option<String> {
 
 /// Whether a URL written in the source may be emitted at all. `javascript:` / `vbscript:` /
 /// `blob:` never; `data:` only as the `src` of media (`data:image/…`, `data:video/…`,
-/// `data:audio/…`); everything else (http(s), mailto, tel, custom schemes, relative) yes.
+/// `data:audio/…`), never as a link `href`; everything else (http(s), mailto, tel, custom
+/// schemes, relative) yes.
 pub fn url_allowed(url: &str, media_src: bool) -> bool {
     match scheme_of(url).as_deref() {
         Some("javascript") | Some("vbscript") | Some("blob") => false,
         Some("data") => {
-            let l = url.trim().to_ascii_lowercase();
+            let l = browser_view(url).trim().to_ascii_lowercase();
             media_src && (l.starts_with("data:image/") || l.starts_with("data:video/") || l.starts_with("data:audio/"))
         }
         _ => true,

@@ -11,6 +11,8 @@
 
 use pulldown_cmark::Options;
 
+use crate::escape::browser_view;
+
 /// The one Markdown superset (GFM + tables / task lists / footnotes + math + front matter).
 pub const MARKDOWN_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_FOOTNOTES)
@@ -34,6 +36,9 @@ pub enum Classified {
 pub fn classify(target: &str) -> Classified {
     let t = target.trim();
     let t = t.strip_prefix('<').and_then(|s| s.strip_suffix('>')).unwrap_or(t).trim();
+    // What a browser reads: `java<TAB>script:` has a scheme, it is not a relative path.
+    let seen = browser_view(t);
+    let t = seen.as_ref();
     if t.is_empty() || t.starts_with('#') {
         return Classified::Ignored;
     }
