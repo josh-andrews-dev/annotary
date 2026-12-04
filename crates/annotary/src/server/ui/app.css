@@ -82,6 +82,7 @@ button{font:inherit;cursor:pointer}
 .cd-brand{display:inline-flex;flex:none}
 .cd-icon{display:block}
 .cd-name{font-weight:600;white-space:nowrap}
+.cd-namebox{display:contents}
 .cd-crumb{color:var(--cd-muted);white-space:nowrap}
 .cd-docid{font-family:var(--cd-mono);font-size:12px;color:var(--cd-muted)}
 .cd-rest{display:contents}
@@ -263,10 +264,22 @@ details.cd-orphaned .cd-thread{background:var(--cd-dim)}
   /* a long Document name gives way (its full text is the title) rather than wrapping the row */
   .cd-hdr:not(.cd-hdr-nav) .cd-name{max-width:16em;overflow:hidden;text-overflow:ellipsis}
 }
+@container cd (min-width: 850px){
+  /* The Document header's Name gives way before the row wraps. A wrapping flex row places each item
+     at its flex basis before anything shrinks, so the Name's box has basis 0 and grows back to its
+     content (the Name, within its cap); the line's other parts are header items (contents), so they
+     count whole and the controls wrap only when they cannot fit beside a 2em Name. The margin keeps
+     the line's own 8px spacing. */
+  #cd-line{display:contents}
+  #cd-line>*~*{margin-left:-4px}
+  .cd-namebox{display:block;flex:100 1 0;min-width:2em;max-width:max-content;overflow:hidden}
+  .cd-namebox .cd-name{display:block;overflow:hidden;text-overflow:ellipsis}
+}
 /* a small laptop: tighter gaps keep Compare and the Actions on the one row */
 @container cd (min-width: 1100px) and (max-width: 1365.98px){
   .cd-hdr{gap:10px 8px;padding:8px 16px}
   .cd-vsw select{max-width:176px}
+  #cd-line>*~*{margin-left:0}
 }
 /* ---------- the narrow header: one line + tap-to-open overlay (container < 850px) ---------- */
 @container cd (max-width: 849.98px){
