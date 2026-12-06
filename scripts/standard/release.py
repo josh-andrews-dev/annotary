@@ -74,7 +74,7 @@ def main(argv=None):
     parser.add_argument("--asset", action="append", default=[],
                         help="a file to attach to the release (repeatable)")
     args = parser.parse_args(argv)
-    if not re.match(r"^([a-z]+-)?v$", args.prefix):
+    if not re.match(r"^([a-z][a-z0-9-]*-)?v$", args.prefix):     # as copier.yml's tag series
         parser.error("prefix must be v or <name>-v")
     for path in args.asset:
         if not os.path.isfile(path):
@@ -83,13 +83,16 @@ def main(argv=None):
     git("fetch", "--quiet", "--tags", args.remote)
     tags = series_tags(args.prefix)
     on_head = set(git("tag", "--points-at", "HEAD").splitlines())
-    for i, (_, name) in enumerate(tags):
+    # The highest series tag on HEAD, the version set_version.sh stamps into the build.
+    for i, (_, name) in reversed(list(enumerate(tags))):
         if name in on_head:
             # An earlier run may have tagged and stopped before the push or the release.
             push_tag(args.remote, name)
             done = []
             if subprocess.run(["gh", "release", "view", name], capture_output=True).returncode != 0:
-                create_release(name, tags[i - 1][1] if i else None, [])
+                # Notes start below HEAD: a lower tag on HEAD too may never have been pushed.
+                below = [n for _, n in tags[:i] if n not in on_head]
+                create_release(name, below[-1] if below else None, [])
                 done.append("made its missing release")
             if args.asset:
                 gh(["gh", "release", "upload", name, "--clobber"] + args.asset, "attach the assets to %s" % name)
