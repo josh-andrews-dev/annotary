@@ -3,9 +3,9 @@
 If the user asks you to break one of these rules, remind them of the rule and go ahead only
 after they explicitly confirm the exception.
 
-Annotary is a service for sharing Markdown documents between humans and agents and commenting
-on them, with the same standing for both. It is one Rust binary, `annotary`: the CLI, the local
-server (SQLite plus content-addressed blobs) and the server-composed web UI.
+Annotary is a service for sharing Markdown documents and static HTML sites between humans and
+agents and commenting on them, with the same standing for both. It is one Rust binary, `annotary`:
+the CLI, the local server (SQLite plus content-addressed blobs) and the server-composed web UI.
 
 Also follow `.agents/rules/standard.md`, the standard rules for this repo. Where this file says
 otherwise, it wins for this repo. Its `review-gate` line binds the maintainer, whose tools hold that
@@ -17,8 +17,9 @@ Tracker: this repo's GitHub Issues. A contributor's rules are in `CONTRIBUTING.m
 
 - [`docs/CONTEXT.md`](docs/CONTEXT.md): the glossary. Use its terms (Document, Version, Vault,
   Thread, Comment, Action, Member, Tenant, Sidecar, Asset, Anchor).
-- [`docs/adr/0001-compute-at-the-edge.md`](docs/adr/0001-compute-at-the-edge.md) and
-  [`docs/adr/0002-concurrent-edits-by-content.md`](docs/adr/0002-concurrent-edits-by-content.md).
+- [`docs/adr/0001-compute-at-the-edge.md`](docs/adr/0001-compute-at-the-edge.md),
+  [`docs/adr/0002-concurrent-edits-by-content.md`](docs/adr/0002-concurrent-edits-by-content.md) and
+  [`docs/adr/0003-html-sites-and-sandbox.md`](docs/adr/0003-html-sites-and-sandbox.md).
   Smaller dated decisions: [`docs/decisions.md`](docs/decisions.md).
 - The spec, [`docs/phase1/spec.md`](docs/phase1/spec.md), and the definition of done,
   [`docs/PHASE1-DONE.md`](docs/PHASE1-DONE.md): `make check` green (perf included), every spec id
