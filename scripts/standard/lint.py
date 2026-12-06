@@ -456,7 +456,7 @@ def check_links(doc, text, files, dirs, problems):
             path = os.path.normpath(path)
             if path in (".", "") or path.startswith(".."):
                 continue
-            if path.startswith("docs/archive/"):
+            if path == "docs/archive" or path.startswith("docs/archive/"):   # normpath drops a trailing /
                 problems.append("%s:%d: active doc links into docs/archive/ (%s); active docs must not depend "
                                 "on archived files" % (doc, n, target))
             elif path not in files and path not in dirs:

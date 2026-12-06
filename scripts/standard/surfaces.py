@@ -296,20 +296,50 @@ def lint(root):
 
 # ── pr ──────────────────────────────────────────────────────────────────────────────────────
 
+def html_uncomment(line, comment):
+    """`line` without HTML comments, and whether one is still open at its end. An inline code span
+    hides a `<!--` in it, as Markdown reads it and as the lessons and copy checks do."""
+    out = ""
+    while line:
+        if comment:
+            i = line.find("-->")
+            if i < 0:
+                return out, True
+            line, comment = line[i + 3:], False
+            continue
+        i, j = line.find("<!--"), line.find("`")
+        if i < 0 and j < 0:
+            return out + line, False
+        if j >= 0 and (i < 0 or j < i):
+            n = len(re.match(r"`+", line[j:]).group(0))
+            close = re.compile(r"(?<!`)`{%d}(?!`)" % n).search(line, j + n)
+            end = close.end() if close else j + n
+            out, line = out + line[:end], line[end:]
+            continue
+        out, line = out + line[:i], line[i + 4:]
+        if line.startswith(">"):
+            line = line[1:]
+        elif line.startswith("->"):
+            line = line[2:]
+        else:
+            comment = True
+    return out, comment
+
+
 def section(body):
     """The prose lines of the body's `## Surfaces` section: HTML comments (the template's hints)
-    and fenced code are not text, and a heading inside a fence is not one."""
-    text = re.sub(r"<!--[\s\S]*?(?:-->|$)", "", body.replace("\r", ""))
-    lines, inside, fence = [], False, None
-    for line in text.split("\n"):
+    and fenced code are not text, and a heading inside either is not one."""
+    lines, inside, fence, comment = [], False, None, False
+    for line in body.replace("\r", "").split("\n"):
         f = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if fence:
             if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence):
                 fence = None
             continue
-        if f:
+        if f and not comment:
             fence = f.group(1)
             continue
+        line, comment = html_uncomment(line, comment)
         h = re.match(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$", line)
         if h and len(h.group(1)) <= 2:
             inside = len(h.group(1)) == 2 and h.group(2).lower() == "surfaces"

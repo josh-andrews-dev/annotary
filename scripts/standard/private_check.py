@@ -407,8 +407,10 @@ def scan_tree(scanner):
 
 def scan_history(scanner, repo):
     fields = ["%H", "%ae", "%ce", "%B"]
-    command = ["git", "-c", "core.quotepath=off", "log", "--all", "-p", "--no-color", "--no-ext-diff",
-               "--no-textconv", "--format=%x01" + "%x1f".join(fields) + "%x02"]
+    # -m shows a merge commit's diff against each parent (a conflict resolution can add a word), and
+    # --text reads binary blobs as lines, as scan_tree and the CI scan do: a NUL byte hides nothing.
+    command = ["git", "-c", "core.quotepath=off", "log", "--all", "-p", "-m", "--text", "--no-color",
+               "--no-ext-diff", "--no-textconv", "--format=%x01" + "%x1f".join(fields) + "%x02"]
     process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     sha, url, path, header = None, None, None, None
     hunks = Hunks()
