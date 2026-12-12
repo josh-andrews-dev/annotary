@@ -740,6 +740,10 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S57-01 — rendered content never carries an `id` or `name` in the page's namespace (`cd` or `cd-…`, any case), a heading's slug included: such an id gets an `h-` prefix, and an in-page link (`#cd-…`) to it gets the same prefix, so links inside the Document still land (story 142)
 - S57-02 — the Document page and a Version page hold exactly one element with each of the page's ids, the page's own; its data block is the page's `<script type="application/json">`, whatever the Document contains (story 117)
 
+## A pull writes only Asset files
+
+- S63-01 — `pull --assets` writes an Asset only when its `ref` has a supported Asset type's extension and no segment starting with `.`; any other (`conftest.py`, `Makefile`, `.cargo/config.toml`) is skipped with the "unusable path" note, so a pull never creates a file tools in the folder load or run on their own (story 64)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)

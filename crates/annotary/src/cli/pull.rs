@@ -69,6 +69,14 @@ struct Planned {
 /// Where `out/reference` lands, when that stays inside `out` (which exists): the path with `..`
 /// resolved, inside `out` once every folder on the way that exists is resolved through its
 /// symlinks, and not a symlink itself.
+/// Another Member chose the name: write only a file of a supported Asset type, with no dot
+/// segment (`.cargo/`, `.npmrc`), so a pull never creates a file tools in the folder load or run
+/// on their own (`conftest.py`, `Makefile`, `.vscode/tasks.json`).
+fn plain_asset_name(reference: &str) -> bool {
+    crate::assets::types::type_of(reference).is_some()
+        && reference.split('/').all(|seg| !seg.starts_with('.') || seg == "." || seg == "..")
+}
+
 fn inside(out: &Path, reference: &str) -> Option<PathBuf> {
     use std::path::Component;
     let root = out.canonicalize().ok()?;
@@ -216,7 +224,7 @@ pub fn run(ctx: &Ctx, a: PullArgs) -> CliResult<()> {
         let mut differing: Vec<String> = Vec::new();
         for entry in sc.as_ref().map(|s| s.assets.as_slice()).unwrap_or(&[]) {
             let Some(hash) = entry.hash.as_deref().filter(|_| !entry.missing) else { continue };
-            if annotary_store::manifest::check_ref(&entry.reference).is_err() {
+            if annotary_store::manifest::check_ref(&entry.reference).is_err() || !plain_asset_name(&entry.reference) {
                 ctx.out.note(&format!("note: asset {} has an unusable path — not written", entry.reference));
                 continue;
             }
