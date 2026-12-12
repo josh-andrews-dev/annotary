@@ -1,7 +1,8 @@
 # Rendered from the repo-standard template; never edited in this repo. The job `private-check` is
 # proof for same-repo pull requests only: on a fork's it is skipped, which GitHub reports as a pass,
 # and private-check-fork holds the real result. The script reads each event's text and the
-# diff as data through the GitHub API, and no failure log ever holds the matched text. The fork
+# diff as data through the GitHub API, and no failure log ever holds the matched text; for an
+# outside contributor it holds no place or category either. The fork
 # job is its own workflow: a job here would add a skipped `private-check` to every
 # pull_request_target run, and GitHub counts a skipped job as a pass.
 name: private-check
@@ -15,6 +16,12 @@ on:
   issue_comment:
     types: [created, edited]
   pull_request_review_comment:
+    types: [created, edited]
+  pull_request_review:
+    types: [submitted, edited]
+  discussion:
+    types: [created, edited]
+  discussion_comment:
     types: [created, edited]
   release:
     types: [created, edited, published]
@@ -30,7 +37,7 @@ jobs:
   private-check:
     name: private-check
     # A fork's pull request gets no secrets on these events; private-check-fork.yml covers its diff.
-    # A fork's review comments stay for `make private-check` and the owner's weekly scan.
+    # A fork's reviews and review comments stay for `make private-check` and the owner's weekly scan.
     if: github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
