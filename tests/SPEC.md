@@ -726,6 +726,10 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S55-03 — the list's top bar stays one row at 1440 px and keeps wrapping below 850 px, and a site whose Name is long keeps its header one row at 1440 px (story 174)
 - S55-04 — from 850 px up no part of the Document header overlaps another and nothing scrolls sideways: a long Vault name, a deleted Document's `deleted` chip and Restore, and an iPad's "Open in Annotary" chip each count at their full width, so the controls wrap rather than overlap (story 174)
 
+## A bundled download connects only where it checked
+
+- S59-01 — `--bundle-externals` looks each host up once per hop and connects only to the addresses it checked (no second lookup, no proxy), and a redirect's host is looked up and checked again before it is requested (story 184)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -916,7 +920,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 181 — a decisions table in the Document becomes controls answered with a tap, seen by everyone and read by agents → S50-01, S50-02, S50-03, S50-04, S50-07, S50-09, S50-10, S50-11, S50-12, S50-13, S50-15, S50-16
 - 182 — a Question with a few answers is asked mid-review on a Thread → S50-08, S50-10, S50-12
 - 183 — `pull` writes the answers into the Markdown and `push` refuses a file that leaves them out → S50-05, S50-06, S50-14, S50-15
-- 184 — a static HTML site is pushed, versioned, served isolated and offline, and compared → S51-01, S51-02, S51-03, S51-04, S51-05, S51-06, S51-07, S51-11, S51-12, S51-13, S51-14
+- 184 — a static HTML site is pushed, versioned, served isolated and offline, and compared → S51-01, S51-02, S51-03, S51-04, S51-05, S51-06, S51-07, S51-11, S51-12, S51-13, S51-14, S59-01
 - 185 — a reviewer comments on a page of a site or pins an element or text, followed across Versions → S51-08, S51-09, S51-10
 - 186 — every Question has a title and Options with labels and descriptions, and an Answer a note → S52-01, S52-02, S52-03, S52-04
 - 187 — a multi-page site is reviewed in one workbench: pages, Interact and Comment, pins, the rail, live, compared side by side → S53-01, S53-02, S53-03, S53-04, S53-05, S53-06, S53-07, S53-08, S54-05
