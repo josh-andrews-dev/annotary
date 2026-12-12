@@ -76,17 +76,20 @@ impl Config {
 
     /// Write `path` (creating parent dirs), owner-readable only. Atomic: written to a sibling
     /// temp file and renamed into place, so a concurrent reader never sees a half-written file.
+    /// The file holds Tokens: it is created 0600 before a byte is written, and a folder this
+    /// creates is 0700.
     pub fn save(&self, path: &Path) -> CliResult<()> {
+        use std::io::Write;
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            crate::paths::create_private_dir(parent)?;
         }
         let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
-        std::fs::write(&tmp, self.to_toml())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-        }
+        // A temp file left by a crash keeps its old mode if reused: start from a new one.
+        let _ = std::fs::remove_file(&tmp);
+        let mut file = private_file(&tmp)?;
+        file.write_all(self.to_toml().as_bytes())?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
@@ -103,6 +106,15 @@ impl Config {
     pub fn names(&self) -> Vec<&str> {
         self.profiles.keys().map(|s| s.as_str()).collect()
     }
+}
+
+/// A new file only its owner may read or write (0600 on unix from the moment it exists).
+fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.open(path)
 }
 
 #[cfg(test)]
