@@ -813,7 +813,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 61 — `pull` writes `<name>.md` + `<name>.annotary` → S02-14
 - 62 — `pull --version N` writes N's Name, `base_version: N` → S02-15
 - 63 — `pull` refuses over local edits unless `--force` → S02-16
-- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13, S56-04
+- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13, S56-04, S63-01
 - 65 — `pull` stdout line + stderr summary → S02-14, S03-13
 - 66 — `delete` soft, `restore` → S02-17
 - 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10
