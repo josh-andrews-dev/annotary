@@ -11,7 +11,8 @@ rules, and missing make targets in README.md and AGENTS.md (the rest of docs/ is
 documentation sweep's; checking it here failed most repos on design notes that name planned files);
 the recorded standard version is the latest repo-standard tag.
 A public repo (`visibility: public` in .agents/standard.yml) runs on GitHub-hosted runners, so
-the runner and cache checks are off there, its open-source documents may sit at the root, and a
+the hosted-macOS and cache checks are off there and a self-hosted runner is refused, its
+open-source documents may sit at the root, and a
 version lookup that cannot read the private template only warns, in CI too. It records the server
 host `generic`, whatever host it runs on: the repo is published, and an answers file edited by hand
 reaches no Copier check until the next update.
@@ -175,12 +176,69 @@ def check_hook(root, paths, problems):
             problems.append("%s: does not run gitleaks" % path)
 
 
+# GitHub-hosted labels; any other literal label, or a runner group, routes a job to a self-hosted
+# runner even without the `self-hosted` label.
+HOSTED_LABEL = re.compile(r"^(ubuntu|macos|windows)-[\w.-]+$", re.I)
+RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
+
+
+def without_yaml_comment(line):
+    return re.sub(r"(^|\s)#.*$", "", line)
+
+
+def runs_on_not_hosted(lines, i):
+    """Whether the `runs-on:` at lines[i] names a runner group or a label GitHub does not host.
+    An expression (`${{ matrix.os }}`) or an alias is not judged here."""
+    m = RUNS_ON.match(without_yaml_comment(lines[i]))
+    indent, value = len(m.group(1)), m.group(2).strip()
+    # An expression becomes a bracket-free marker, so it neither opens a list nor splits a label.
+    expr = lambda v: re.sub(r"\$\{\{.*?\}\}", "%EXPR%", v)
+    unclosed = lambda v: expr(v).count("[") + expr(v).count("{") > expr(v).count("]") + expr(v).count("}")
+    rest = iter(lines[i + 1:])
+    if value:
+        # A flow list or mapping may continue on later lines until it closes.
+        for later in rest:
+            if not unclosed(value):
+                break
+            value += " " + without_yaml_comment(later).strip()
+    else:
+        block = []
+        for later in rest:
+            code = without_yaml_comment(later)
+            if not code.strip():
+                continue
+            depth = len(code) - len(code.lstrip())
+            # A block list may sit at the key's own indent; anything else there ends the value.
+            if depth < indent or (depth == indent and not re.match(r"\s*-(\s|$)", code)):
+                break
+            block.append(code.strip())
+        value = ", ".join(block)
+    value = expr(value)
+    if re.search(r"(^|[{,\s])(group|labels):", value):
+        return True
+    for label in re.split(r"[,\[\]{}]", value):
+        label = label.strip().lstrip("-").strip().strip("'\"")
+        if label and not label.startswith("*") and "%EXPR%" not in label and not HOSTED_LABEL.match(label):
+            return True
+    return False
+
+
 def check_workflows(root, paths, problems):
-    if is_public(root):
-        return  # a public repo's jobs run on GitHub-hosted runners, never the home ones
+    public = is_public(root)
     for p in paths:
         if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml")):
-            for n, line in enumerate(read(root, p).splitlines(), 1):
+            lines = read(root, p).splitlines()
+            for n, line in enumerate(lines, 1):
+                if public:
+                    code = without_yaml_comment(line)
+                    # Any mention outside a comment or a display name: a matrix entry can feed
+                    # `runs-on` too.
+                    named = re.match(r"\s*(-\s*)?name:", code)
+                    if (not named and re.search(r"\bself-hosted\b", code, re.I)) or \
+                            (RUNS_ON.match(code) and runs_on_not_hosted(lines, n - 1)):
+                        problems.append("%s:%d: a public repo's jobs run on GitHub-hosted runners only; a fork's "
+                                        "pull request would run its code on this self-hosted runner" % (p, n))
+                    continue
                 # Hosted labels are macos-<version>; a self-hosted macOS runner's label is macOS.
                 if re.match(r"\s*runs-on:.*\bmacos-", line, re.I):
                     problems.append("%s:%d: GitHub-hosted macOS runner; private repos use the home runners" % (p, n))

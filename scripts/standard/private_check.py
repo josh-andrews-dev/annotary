@@ -266,6 +266,8 @@ def scan_pull_request(gh, repo, event, scanner):
     number = pr["number"]
     scanner.text("PR #%d title" % number, pr.get("title"))
     scanner.text("PR #%d body" % number, pr.get("body"))
+    # Text only: the workflow never checks out or runs the head ref.
+    scanner.text("PR #%d branch" % number, (pr.get("head") or {}).get("ref"))
     commits = [c for page in gh.pages("/repos/%s/pulls/%d/commits" % (repo, number)) for c in page]
     require_all(len(commits), pr.get("commits"), "commits")
     for commit in commits:
@@ -545,9 +547,12 @@ def scan_text_node(gh, scanner, where, node):
 
 def scan_github_text(gh, repo, scanner):
     for kind, label, field in (("PullRequest", "PR", "pullRequests"), ("Issue", "issue", "issues")):
-        for item in on_repo(gh, repo, field, "number title " + TEXT_FIELDS):
+        extra = "headRefName " if kind == "PullRequest" else ""
+        for item in on_repo(gh, repo, field, "number title " + extra + TEXT_FIELDS):
             prefix = "%s #%d" % (label, item["number"])
             scanner.text(prefix + " title", item["title"], url=item["url"])
+            if kind == "PullRequest":
+                scanner.text(prefix + " branch", item.get("headRefName"), url=item["url"])
             scan_text_node(gh, scanner, prefix + " body", item)
             for comment in on_node(gh, item["id"], kind, "comments", COMMENT_FIELDS):
                 scan_text_node(gh, scanner, "%s comment %d" % (prefix, comment["databaseId"]), comment)

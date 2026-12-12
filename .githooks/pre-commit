@@ -7,4 +7,22 @@ if ! command -v gitleaks >/dev/null 2>&1; then
   echo "pre-commit: gitleaks is not installed (brew install gitleaks); refusing to commit unscanned changes" >&2
   exit 1
 fi
-exec gitleaks git --pre-commit --staged --redact --no-banner --log-level warn
+# gitleaks 8.30.1 exits 0 when the git command it reads from fails, logging an ERR line and
+# scanning only what it read so far: treat that line as a failed scan.
+# It colors the level even into a file, so ERR may sit between escape codes. A grep that cannot
+# run (exit 2 or more) fails the scan too.
+gitleaks_git() {
+  local log rc=0 err=0 esc=$'\033'
+  log=$(mktemp "${TMPDIR:-/tmp}/gitleaks-log.XXXXXX") || return 1
+  NO_COLOR=1 gitleaks git "$@" 2>"$log" || rc=$?
+  cat "$log" >&2 || err=2
+  [ "$err" -ne 0 ] || LC_ALL=C grep -qE "(^|[[:space:]]|$esc\[[0-9;]*m)ERR([[:space:]]|$esc|$)" "$log" || err=$?
+  rm -f "$log"
+  if [ "$err" -ne 1 ]; then
+    echo "gitleaks could not read the commits" >&2
+    [ "$rc" -ne 0 ] || rc=1
+  fi
+  return "$rc"
+}
+
+gitleaks_git --pre-commit --staged --redact --no-banner --log-level warn
