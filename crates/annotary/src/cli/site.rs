@@ -465,36 +465,78 @@ impl Target {
     }
 }
 
-/// Refuse a target whose host is, or resolves to, any address that is not public.
-pub fn check_target(t: &Target) -> Result<(), String> {
+/// How a fetch looks a host name up: the system resolver, or a test's own.
+pub type Resolve<'a> = dyn Fn(&str, u16) -> std::io::Result<Vec<SocketAddr>> + 'a;
+
+/// The system resolver.
+pub fn system_resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    (host, port).to_socket_addrs().map(Iterator::collect)
+}
+
+/// Look `t`'s host up once and refuse it unless every address is `allowed`. Answers the
+/// addresses, which are the only ones the fetch may then connect to: a second lookup could
+/// answer differently (DNS rebinding).
+pub fn check_target(
+    t: &Target,
+    resolve: &Resolve<'_>,
+    allowed: &dyn Fn(IpAddr) -> bool,
+) -> Result<Vec<SocketAddr>, String> {
     let addrs: Vec<SocketAddr> = match t.host.parse::<IpAddr>() {
         Ok(ip) => vec![SocketAddr::new(ip, t.port)],
-        Err(_) => (t.host.as_str(), t.port)
-            .to_socket_addrs()
-            .map_err(|e| format!("cannot resolve {}: {e}", t.host))?
-            .collect(),
+        Err(_) => resolve(&t.host, t.port).map_err(|e| format!("cannot resolve {}: {e}", t.host))?,
     };
     if addrs.is_empty() {
         return Err(format!("{} has no IP address", t.host));
     }
-    if let Some(a) = addrs.iter().find(|a| !is_public(a.ip())) {
+    if let Some(a) = addrs.iter().find(|a| !allowed(a.ip())) {
         return Err(format!("{} resolved to {}, not a public address", t.host, a.ip()));
     }
-    Ok(())
+    Ok(addrs)
+}
+
+/// A ureq resolver that answers the addresses [`check_target`] already checked.
+#[derive(Debug)]
+struct Checked(Vec<SocketAddr>);
+
+impl ureq::unversioned::resolver::Resolver for Checked {
+    fn resolve(
+        &self,
+        _uri: &ureq::http::Uri,
+        _config: &ureq::config::Config,
+        _timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let mut out = self.empty();
+        for a in self.0.iter().take(16) {
+            out.push(*a);
+        }
+        if self.0.is_empty() { Err(ureq::Error::HostNotFound) } else { Ok(out) }
+    }
 }
 
 /// Download one file for `--bundle-externals`: public addresses only (checked again on each of
 /// at most five redirects), at most `ASSET_MAX` bytes. Answers the bytes and the content type.
 pub fn fetch_public(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
+    fetch_checked(url, &system_resolve, &is_public)
+}
+
+/// [`fetch_public`] with the lookup and the address rule given: each hop is looked up once,
+/// checked, and connected to only at those addresses.
+pub fn fetch_checked(
+    url: &str,
+    resolve: &Resolve<'_>,
+    allowed: &dyn Fn(IpAddr) -> bool,
+) -> Result<(Vec<u8>, Option<String>), String> {
     let mut t = parse_target(url).ok_or_else(|| format!("{url} is not an http(s) URL"))?;
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(30)))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
     for _ in 0..6 {
-        check_target(&t)?;
+        let addrs = check_target(&t, resolve, allowed)?;
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(30)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .proxy(None) // a proxy would look the host up itself, past the check
+            .build();
+        let agent =
+            ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), Checked(addrs));
         let mut r = agent
             .get(&t.url())
             .header("User-Agent", &format!("annotary/{}", crate::VERSION))
@@ -1199,6 +1241,71 @@ mod tests {
             vec![SiteFile { path: "index.html".into(), bytes: b"<img src=\"http://10.9.8.6/a.png\">".to_vec() }];
         let e = bundle(&mut again, &|u| fetch_public(u)).unwrap_err();
         assert_eq!((e.exit, e.kind.as_str()), (Exit::Refused, "bundle"));
+    }
+
+    /// A loopback server answering `GET /x.js` with `ok` and `GET /r` with a redirect to
+    /// `http://inner.test:{port}/x.js`. Answers its port and the paths it was asked for.
+    fn tiny_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                log.lock().unwrap().push(path.clone());
+                let resp = if path == "/r" {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://inner.test:{port}/x.js\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string()
+                };
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (port, asked)
+    }
+
+    // spec: S59-01
+    #[test]
+    fn a_fetch_connects_only_to_the_address_it_checked() {
+        let (port, asked) = tiny_server();
+        // The first lookup answers the allowed address, any later one another: a fetch that
+        // looked the name up again would connect elsewhere and fail.
+        let lookups = std::cell::Cell::new(0);
+        let resolve = |host: &str, p: u16| -> std::io::Result<Vec<SocketAddr>> {
+            assert_eq!(host, "files.test");
+            lookups.set(lookups.get() + 1);
+            let ip = if lookups.get() == 1 { [127, 0, 0, 1] } else { [127, 0, 0, 2] };
+            Ok(vec![SocketAddr::from((ip, p))])
+        };
+        let allowed = |ip: IpAddr| ip == IpAddr::from([127, 0, 0, 1]);
+        let (bytes, ty) = fetch_checked(&format!("http://files.test:{port}/x.js"), &resolve, &allowed).unwrap();
+        assert_eq!((bytes.as_slice(), ty.as_deref()), (&b"ok"[..], Some("text/javascript")));
+        assert_eq!(lookups.get(), 1, "one lookup per hop");
+        assert_eq!(*asked.lock().unwrap(), ["/x.js"]);
+    }
+
+    // spec: S59-01
+    #[test]
+    fn a_redirect_is_looked_up_and_checked_again() {
+        let (port, asked) = tiny_server();
+        let resolve = |host: &str, p: u16| -> std::io::Result<Vec<SocketAddr>> {
+            match host {
+                "files.test" => Ok(vec![SocketAddr::from(([127, 0, 0, 1], p))]),
+                "inner.test" => Ok(vec![SocketAddr::from(([10, 9, 8, 5], p))]),
+                other => panic!("unexpected lookup {other}"),
+            }
+        };
+        let allowed = |ip: IpAddr| ip == IpAddr::from([127, 0, 0, 1]);
+        let e = fetch_checked(&format!("http://files.test:{port}/r"), &resolve, &allowed).unwrap_err();
+        assert!(e.contains("inner.test resolved to 10.9.8.5, not a public address"), "{e}");
+        assert_eq!(*asked.lock().unwrap(), ["/r"], "the refused hop is never requested");
     }
 
     #[test]
