@@ -16,6 +16,21 @@ use common::serve::ServeGuard;
 
 const TAG: &str = r#"{"tag_name":"v9.8.7"}"#;
 
+/// Reads a request head off `stream` (up to a blank line, 2 s at most) and says whether it is a
+/// `GET` of the Releases path the CLI asks for.
+fn is_release_request(stream: &mut std::net::TcpStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut head = Vec::new();
+    let mut buf = [0u8; 2048];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 16 * 1024 {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => head.extend_from_slice(&buf[..n]),
+        }
+    }
+    head.starts_with(b"GET /releases/latest ")
+}
+
 /// What the fake Releases API does with every request.
 #[derive(Clone, Copy)]
 enum Answer {
@@ -35,25 +50,38 @@ impl FakeApi {
         let requests = Arc::new(AtomicUsize::new(0));
         let count = requests.clone();
         std::thread::spawn(move || {
-            let mut held = Vec::new();
             for stream in listener.incoming().flatten() {
-                count.fetch_add(1, Ordering::SeqCst);
-                let mut stream = stream;
-                match answer {
-                    Answer::Never => held.push(stream),
-                    Answer::Respond(status, body) => {
-                        let mut buf = [0u8; 2048];
-                        let _ = stream.read(&mut buf);
-                        let _ = write!(
-                            stream,
-                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        );
+                let count = count.clone();
+                std::thread::spawn(move || {
+                    let mut stream = stream;
+                    // Only `annotary`'s own request counts: another process on the machine may
+                    // connect to a fresh loopback port and send nothing (or something else).
+                    if !is_release_request(&mut stream) {
+                        return;
                     }
-                }
+                    count.fetch_add(1, Ordering::SeqCst);
+                    match answer {
+                        Answer::Never => std::thread::sleep(Duration::from_secs(120)),
+                        Answer::Respond(status, body) => {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                        }
+                    }
+                });
             }
         });
         FakeApi { url, requests }
+    }
+
+    /// Connect and send nothing, as a port watcher does.
+    fn probe(&self) {
+        let addr = self.url.trim_start_matches("http://").split('/').next().unwrap().to_string();
+        let s = std::net::TcpStream::connect(addr).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        drop(s);
     }
 
     fn asked(&self) -> usize {
@@ -105,6 +133,7 @@ fn now() -> u64 {
 fn a_newer_release_is_a_note_on_stderr_and_stdout_stays_the_version() {
     let home = tempfile::tempdir().unwrap();
     let api = FakeApi::start(Answer::Respond(200, TAG));
+    api.probe(); // a port watcher's bare connection is not a request
     let out = version(home.path(), Some(&api.url));
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout), format!("annotary {}\n", annotary::VERSION));
