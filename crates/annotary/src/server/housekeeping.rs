@@ -38,7 +38,7 @@ pub const INTERVAL_ENV: &str = "ANNOTARY_HOUSEKEEPING_INTERVAL";
 
 /// Blobs younger than this are never swept: an upload whose commit is still on its way (a
 /// push uploads every lacking blob, then commits).
-pub const GC_GRACE: Duration = Duration::from_secs(3600);
+pub const GC_GRACE: Duration = annotary_store::docs::BLOB_GRACE;
 
 /// What one tick did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
