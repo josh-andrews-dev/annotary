@@ -73,6 +73,10 @@ fn names_the_page_scripts_read_on_window_are_prefixed_and_named_properties_go() 
     for owned in ["AnnotaryEmbed", "cdSite", "cdq", "__cdEmbedPath", "__annotarySite", "addEventListener"] {
         assert!(html.contains(&format!("id=\"h-{owned}\"")), "{owned}: {html}");
     }
-    assert_eq!(values(&html, "name"), ["top", "faq"], "an img's `name` goes; a link's and a details group's stay: {html}");
+    assert_eq!(
+        values(&html, "name"),
+        ["top", "faq"],
+        "an img's `name` goes; a link's and a details group's stay: {html}"
+    );
     assert!(html.contains("id=\"cdx\""), "{html}");
 }
