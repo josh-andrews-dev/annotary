@@ -555,6 +555,9 @@ fn emit_tag(tag: &OpenTag, policy: &Policy, manifest: &Manifest<'_>, out: &mut S
         if attrs.iter().any(|(n, _)| n == an) {
             continue; // first occurrence wins
         }
+        if an == "name" && name != "a" {
+            continue; // a named img/embed/object becomes a `document` / `window` property
+        }
         let mut value = a.value.clone();
         if policy.urls
             && let Some(media) = url_attr(name, an)
