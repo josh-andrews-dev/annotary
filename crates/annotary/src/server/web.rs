@@ -46,11 +46,12 @@ pub fn clear_cookie_header() -> HeaderValue {
     HeaderValue::from_static("cd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
 }
 
-/// A browser on this machine: a loopback peer, and not a request a local proxy forwarded (CMD-17).
-fn is_loopback(req: &Request) -> bool {
+/// A browser on this machine: a loopback peer, not a request a local proxy forwarded (CMD-17),
+/// and naming the server by one of its own names (`login_guard::client_ip`).
+fn is_loopback(st: &AppState, req: &Request) -> bool {
     req.extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .is_some_and(|c| super::login_guard::is_loopback(super::login_guard::client_ip(c.0.ip(), req.headers())))
+        .is_some_and(|c| super::login_guard::is_loopback(super::login_guard::client_ip(c.0.ip(), req.headers(), &st.url)))
 }
 
 fn wants_html(req: &Request) -> bool {
@@ -103,7 +104,7 @@ pub async fn require_web_auth(State(st): State<AppState>, mut req: Request, next
                 Ok(b) => b,
                 Err(e) => return ApiError::from(e).into_response(),
             };
-            if !password_set && is_loopback(&req) {
+            if !password_set && is_loopback(&st, &req) {
                 let (auth, cookie) = match loopback_sign_in(&st) {
                     Ok(x) => x,
                     Err(e) => return e.into_response(),
@@ -194,7 +195,7 @@ pub async fn login_page(
         resp
     };
     if !st.store.password_set()? {
-        if super::login_guard::is_loopback(super::login_guard::client_ip(addr.ip(), &headers)) {
+        if super::login_guard::is_loopback(super::login_guard::client_ip(addr.ip(), &headers, &st.url)) {
             let (_, cookie) = loopback_sign_in(&st)?;
             let mut resp = Redirect::to(&next).into_response();
             resp.headers_mut().append(header::SET_COOKIE, cookie);
@@ -262,7 +263,7 @@ pub async fn login_post(
     Form(f): Form<LoginForm>,
 ) -> Result<Response, ApiError> {
     let next = safe_next(f.next.as_deref());
-    let ip = super::login_guard::client_ip(addr.ip(), &headers);
+    let ip = super::login_guard::client_ip(addr.ip(), &headers, &st.url);
     if let Err(l) = st.login_throttle.check(ip, std::time::Instant::now()) {
         let msg = format!("Too many wrong passwords. Try again in {} min.", super::login_guard::minutes(l.retry_after));
         let mut resp = (StatusCode::TOO_MANY_REQUESTS, login_form(&next, Some(&msg))).into_response();

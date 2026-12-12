@@ -270,6 +270,41 @@ fn a_request_a_local_proxy_forwards_is_not_signed_in_as_the_owner() {
     assert!(r.header("set-cookie").is_none());
 }
 
+// spec: S56-03
+#[test]
+fn a_loopback_request_naming_another_host_is_not_signed_in_as_the_owner() {
+    let ts = TestServer::start();
+    let app = no_password_app(&ts);
+    let html = ("accept", "text/html");
+    let local = "127.0.0.1:50000";
+    let own = ts.url.trim_start_matches("http://").to_string();
+    // The server's own names keep loopback trust.
+    for host in [own.as_str(), "localhost:7377", "LOCALHOST", "app.localhost:7377", "[::1]:7377", "127.0.0.2"] {
+        let r = get_from(&app, local, "/", &[html, ("host", host)]);
+        assert_eq!(r.status, 200, "{host}: {}", r.body);
+        assert!(r.header("set-cookie").is_some_and(|c| c.starts_with("cd_session=")), "{host}");
+    }
+    let r = get_from(&app, local, "/", &[html, ("host", "localhost:7377"), ("origin", "http://localhost:7377")]);
+    assert_eq!(r.status, 200);
+    // Any other name could be a DNS name re-pointed at this machine: no session, on any route.
+    for host in ["rebind.example:7377", "rebind.example", "127.0.0.1.example:7377", "localhost.example"] {
+        let r = get_from(&app, local, "/", &[html, ("host", host)]);
+        assert_eq!(r.status, 303, "{host}: {}", r.body);
+        assert!(r.header("set-cookie").is_none(), "{host}: no session");
+        let r = get_from(&app, local, "/login?next=/d/abc", &[html, ("host", host)]);
+        assert_eq!(r.status, 200, "{host}");
+        assert!(r.header("set-cookie").is_none(), "{host}: /login signs nobody in");
+        let r = get_from(&app, local, "/api/v1/me", &[("host", host)]);
+        assert_eq!(r.status, 401, "{host}");
+    }
+    // A loopback Host with a foreign or opaque Origin is not trusted either.
+    for origin in ["http://rebind.example:7377", "null"] {
+        let r = get_from(&app, local, "/", &[html, ("host", "localhost:7377"), ("origin", origin)]);
+        assert_eq!(r.status, 303, "{origin}");
+        assert!(r.header("set-cookie").is_none(), "{origin}");
+    }
+}
+
 // spec: S23-02
 #[test]
 fn wrong_passwords_a_local_proxy_forwards_count_per_client_and_for_the_account() {

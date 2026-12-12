@@ -98,10 +98,51 @@ pub fn is_loopback(ip: IpAddr) -> bool {
 /// `X-Forwarded-For` and, for a signed-in tailnet user, `Tailscale-User-Login`.
 pub const FORWARDED_HEADERS: [&str; 4] = ["x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login"];
 
+/// Is `host` (a `Host` or `Origin` authority, port optional) a name only this machine answers
+/// to: a loopback address, `localhost` or `*.localhost`, or the host of the server's own URL? Any
+/// other name may be a DNS name an outside page re-pointed at 127.0.0.1 (DNS rebinding).
+pub fn is_own_name(host: &str, server_url: &str) -> bool {
+    let bare = |h: &str| -> String {
+        let h = h.trim();
+        let h = match h.strip_prefix('[') {
+            Some(rest) => rest.split(']').next().unwrap_or(""),
+            None => h.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(h, |(n, _)| n),
+        };
+        h.trim_end_matches('.').to_ascii_lowercase()
+    };
+    let name = bare(host);
+    if name.is_empty() {
+        return false;
+    }
+    if name == "localhost" || name.ends_with(".localhost") || name.parse::<IpAddr>().is_ok_and(is_loopback) {
+        return true;
+    }
+    let own = server_url.split_once("://").map_or(server_url, |(_, r)| r);
+    let own = own.split(['/', '?', '#']).next().unwrap_or("");
+    !own.is_empty() && bare(own) == name
+}
+
+/// Does a browser's request name this server by one of its own names ([`is_own_name`])? `Host`
+/// when present, and `Origin` when present (`Origin: null` is not). A request without either
+/// is not from a browser.
+fn names_this_server(headers: &HeaderMap, server_url: &str) -> bool {
+    let value = |name: header::HeaderName| headers.get(name).map(|v| v.to_str().unwrap_or(""));
+    let host_ok = value(header::HOST).is_none_or(|h| is_own_name(h, server_url));
+    let origin_ok = value(header::ORIGIN).is_none_or(|o| {
+        o.split_once("://").is_some_and(|(scheme, rest)| matches!(scheme, "http" | "https") && is_own_name(rest, server_url))
+    });
+    host_ok && origin_ok
+}
+
 /// The client a request comes from (CMD-17, module docs): `peer`, unless `peer` is loopback and
 /// the request was forwarded; then the last `X-Forwarded-For` entry when it is a non-loopback
-/// address, else `0.0.0.0`. Either way a forwarded request is never loopback.
-pub fn client_ip(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+/// address, else `0.0.0.0`. Either way a forwarded request is never loopback, and neither is a
+/// loopback request whose `Host` or `Origin` is not one of the server's own names
+/// (`names_this_server`): that is `0.0.0.0` too.
+pub fn client_ip(peer: IpAddr, headers: &HeaderMap, server_url: &str) -> IpAddr {
+    if is_loopback(peer) && !names_this_server(headers, server_url) {
+        return IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    }
     if !is_loopback(peer) || !FORWARDED_HEADERS.iter().any(|h| headers.contains_key(*h)) {
         return peer;
     }

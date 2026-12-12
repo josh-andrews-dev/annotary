@@ -332,7 +332,7 @@ pub async fn login(
     body: Result<Json<LoginBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(body) = body?;
-    let ip = super::login_guard::client_ip(addr.ip(), &headers);
+    let ip = super::login_guard::client_ip(addr.ip(), &headers, &st.url);
     if let Err(l) = st.login_throttle.check(ip, std::time::Instant::now()) {
         return Ok(super::login_guard::too_many_attempts(l));
     }
