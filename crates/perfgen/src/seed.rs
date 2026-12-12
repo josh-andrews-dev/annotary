@@ -402,6 +402,32 @@ mod tests {
         drop(s);
     }
 
+    /// Is the first request on `s` the test client's (it carries `Authorization: Bearer tok`)?
+    /// Peeked, not read, so a connection that is then dropped still resets with the bytes unread.
+    /// Anything else on the port (another process probing local ports) is not counted.
+    fn from_the_test(s: &TcpStream) -> bool {
+        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let mut buf = [0u8; 8192];
+        let mut seen = 0;
+        for _ in 0..200 {
+            match s.peek(&mut buf) {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => {
+                    let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                    if head.contains("\r\n\r\n") || n == buf.len() {
+                        let _ = s.set_read_timeout(None);
+                        return head.contains("\r\nauthorization: bearer tok\r\n");
+                    }
+                    if n == seen {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    seen = n;
+                }
+            }
+        }
+        false
+    }
+
     /// A loopback server whose connections each answer one request (`status`, body `{}`,
     /// keep-alive) and reset on the next one; the first `reset_first` connections reset before
     /// they answer anything. Returns its URL, the connections accepted and the requests answered.
@@ -413,6 +439,9 @@ mod tests {
         std::thread::spawn(move || {
             for s in l.incoming() {
                 let Ok(s) = s else { continue };
+                if !from_the_test(&s) {
+                    continue;
+                }
                 if a.fetch_add(1, Ordering::SeqCst) < reset_first {
                     reset_on_next_request(s);
                     continue;
@@ -425,8 +454,9 @@ mod tests {
                     }
                     let head =
                         format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}");
-                    s.try_clone().unwrap().write_all(head.as_bytes()).unwrap();
+                    // Counted before the answer goes out: the client may assert as soon as it has it.
                     n.fetch_add(1, Ordering::SeqCst);
+                    s.try_clone().unwrap().write_all(head.as_bytes()).unwrap();
                     reset_on_next_request(s);
                 });
             }
