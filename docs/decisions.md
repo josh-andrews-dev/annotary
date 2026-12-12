@@ -673,5 +673,7 @@ and no HTML site files; rejected keeping SVG as the only case, since any type a 
 was served as itself. Chose to require one of the server's own names in `Host` (and `Origin`)
 for loopback trust; rejected answering 421 to every unknown `Host`, because a server reached over
 `--allow-remote` by a LAN name or address that is not its `--url` would stop answering. Chose
-`pull --assets --assets-root DIR` to allow honest `../` refs; rejected writing them by default,
-because the refs come from whoever pushed.
+to skip every `pull --assets` file that would land outside `--out`, honest `../shared/x.png` refs
+included, with the existing "unusable path" note; rejected a flag that names how far up a ref may
+go for now, because its help text needs a copy pass, which was unavailable, and the security fix
+should not wait for it.

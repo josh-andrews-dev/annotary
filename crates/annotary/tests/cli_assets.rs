@@ -97,27 +97,20 @@ fn parent_relative_references_round_trip_and_pull_assets_of_an_older_version() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
     assert!(text(&out).0.contains("\tv2"), "{}", text(&out).0);
 
-    // Pull v2 with assets into a fresh tree: `../shared/logo.png` is outside `--out`, so it is
-    // written only once `--assets-root` lets it land beside `dl/docs`.
+    // Pull v2 with assets into a fresh tree: `../shared/logo.png` would land outside `--out`, so
+    // it is not written (the push-back below needs it, so the test puts it there itself).
     let dl = root.join("dl/docs");
     std::fs::create_dir_all(&dl).unwrap();
     let out = run(&ts, home.path(), root, &ts.owner_token, &["pull", "plan", "--out", "dl/docs", "--assets"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
     assert_eq!(
         text(&out).1.trim(),
-        "note: asset ../shared/logo.png is outside --out — not written\n\
-         pull: 0 threads, 3 assets; 2 written, 0 unchanged; 1 outside --out, not written"
+        "note: asset ../shared/logo.png has an unusable path — not written\n\
+         pull: 0 threads, 3 assets; 2 written, 0 unchanged"
     );
     assert!(!root.join("dl/shared").exists());
-    let out = run(
-        &ts,
-        home.path(),
-        root,
-        &ts.owner_token,
-        &["pull", "plan", "--out", "dl/docs", "--assets", "--assets-root", "dl"],
-    );
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
-    assert_eq!(text(&out).1.trim(), "pull: 0 threads, 3 assets; 1 written, 2 unchanged");
+    std::fs::create_dir_all(root.join("dl/shared")).unwrap();
+    std::fs::copy(root.join("shared/logo.png"), root.join("dl/shared/logo.png")).unwrap();
     assert_eq!(std::fs::read(root.join("dl/shared/logo.png")).unwrap(), fixture("a.png"));
     assert_eq!(std::fs::read(root.join("dl/docs/sub/pic.gif")).unwrap(), fixture("b.png"));
     assert!(root.join("dl/docs/sub/notes.md").is_file());
@@ -131,7 +124,7 @@ fn parent_relative_references_round_trip_and_pull_assets_of_an_older_version() {
         home.path(),
         root,
         &ts.owner_token,
-        &["pull", "plan", "--version", "1", "--out", "dl/docs", "--assets", "--assets-root", "dl"],
+        &["pull", "plan", "--version", "1", "--out", "dl/docs", "--assets"],
     );
     assert_eq!(out.status.code(), Some(5), "{}", text(&out).1);
     assert!(text(&out).1.contains("1 asset file here differs from v1 (sub/pic.gif)"), "{}", text(&out).1);
@@ -141,10 +134,10 @@ fn parent_relative_references_round_trip_and_pull_assets_of_an_older_version() {
         home.path(),
         root,
         &ts.owner_token,
-        &["pull", "plan", "--version", "1", "--out", "dl/docs", "--assets", "--force", "--assets-root", "dl"],
+        &["pull", "plan", "--version", "1", "--out", "dl/docs", "--assets", "--force"],
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
-    assert!(text(&out).1.contains("3 assets; 1 written, 2 unchanged"), "{}", text(&out).1);
+    assert!(text(&out).1.contains("3 assets; 1 written, 1 unchanged"), "{}", text(&out).1);
     assert_eq!(std::fs::read(root.join("dl/docs/sub/pic.gif")).unwrap(), fixture("a.gif"));
     let sc = std::fs::read_to_string(root.join("dl/docs/plan.annotary")).unwrap();
     assert!(sc.contains("\"base_version\": 1"));
@@ -182,15 +175,16 @@ fn pull_assets_never_writes_outside_the_out_folder() {
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(root.join("elsewhere"), out_dir.join("link")).unwrap();
-    let out = run(&ts, home.path(), root, &ts.owner_token, &["pull", "field-notes", "--out", "work/review", "--assets"]);
+    let out =
+        run(&ts, home.path(), root, &ts.owner_token, &["pull", "field-notes", "--out", "work/review", "--assets"]);
     let (_, se) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{se}");
-    assert!(se.contains("note: asset ../../planted/notes.txt is outside --out — not written"), "{se}");
+    assert!(se.contains("note: asset ../../planted/notes.txt has an unusable path — not written"), "{se}");
     assert!(!root.join("planted").exists(), "nothing above --out");
     if cfg!(unix) {
-        assert!(se.contains("note: asset link/notes.txt is outside --out — not written"), "{se}");
+        assert!(se.contains("note: asset link/notes.txt has an unusable path — not written"), "{se}");
         assert!(!root.join("elsewhere/notes.txt").exists(), "nothing through a symlink");
-        assert!(se.contains("1 written, 0 unchanged; 2 outside --out, not written"), "{se}");
+        assert!(se.contains("1 written, 0 unchanged"), "{se}");
     }
     assert_eq!(std::fs::read(out_dir.join("sub/ok.txt")).unwrap(), inner);
 }

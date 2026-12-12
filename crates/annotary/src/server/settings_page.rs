@@ -116,7 +116,6 @@ pub struct Frame<'a> {
     pub data: Value,
 }
 
-
 /// The page around a Settings group or a Server page (`admin.rs` uses it for the owner pages).
 pub fn render(st: &AppState, auth: &Auth, headers: &HeaderMap, f: Frame<'_>) -> Result<Response, ApiError> {
     let prefs = WebPrefs::load(st, auth, headers)?;

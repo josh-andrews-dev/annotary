@@ -129,7 +129,8 @@ fn names_this_server(headers: &HeaderMap, server_url: &str) -> bool {
     let value = |name: header::HeaderName| headers.get(name).map(|v| v.to_str().unwrap_or(""));
     let host_ok = value(header::HOST).is_none_or(|h| is_own_name(h, server_url));
     let origin_ok = value(header::ORIGIN).is_none_or(|o| {
-        o.split_once("://").is_some_and(|(scheme, rest)| matches!(scheme, "http" | "https") && is_own_name(rest, server_url))
+        o.split_once("://")
+            .is_some_and(|(scheme, rest)| matches!(scheme, "http" | "https") && is_own_name(rest, server_url))
     });
     host_ok && origin_ok
 }

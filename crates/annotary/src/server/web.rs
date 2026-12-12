@@ -49,9 +49,9 @@ pub fn clear_cookie_header() -> HeaderValue {
 /// A browser on this machine: a loopback peer, not a request a local proxy forwarded (CMD-17),
 /// and naming the server by one of its own names (`login_guard::client_ip`).
 fn is_loopback(st: &AppState, req: &Request) -> bool {
-    req.extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .is_some_and(|c| super::login_guard::is_loopback(super::login_guard::client_ip(c.0.ip(), req.headers(), &st.url)))
+    req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|c| {
+        super::login_guard::is_loopback(super::login_guard::client_ip(c.0.ip(), req.headers(), &st.url))
+    })
 }
 
 fn wants_html(req: &Request) -> bool {

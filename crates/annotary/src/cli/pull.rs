@@ -44,9 +44,6 @@ pub struct PullArgs {
     /// Also write the Assets to their relative paths (off by default)
     #[arg(long)]
     pub assets: bool,
-    /// With --assets: the folder Asset paths may reach, for `../` paths (default: the --out folder)
-    #[arg(long, value_name = "DIR", requires = "assets")]
-    pub assets_root: Option<PathBuf>,
     /// Overwrite local edits / differing asset files
     #[arg(long)]
     pub force: bool,
@@ -69,14 +66,13 @@ struct Planned {
     unchanged: bool,
 }
 
-/// Where `out/reference` lands, when that stays inside `root` (both exist): the path with `..`
-/// resolved, inside `root` once every folder on the way that exists is resolved through its
-/// symlinks, and not a symlink itself. Another Member wrote the manifest, so nothing else is
-/// written.
-fn inside(root: &Path, out: &Path, reference: &str) -> Option<PathBuf> {
+/// Where `out/reference` lands, when that stays inside `out` (which exists): the path with `..`
+/// resolved, inside `out` once every folder on the way that exists is resolved through its
+/// symlinks, and not a symlink itself.
+fn inside(out: &Path, reference: &str) -> Option<PathBuf> {
     use std::path::Component;
-    let root = root.canonicalize().ok()?;
-    let mut path = out.canonicalize().ok()?;
+    let root = out.canonicalize().ok()?;
+    let mut path = root.clone();
     for c in Path::new(reference).components() {
         match c {
             Component::Normal(part) => path.push(part),
@@ -213,13 +209,7 @@ pub fn run(ctx: &Ctx, a: PullArgs) -> CliResult<()> {
 
     // `--assets`: plan every Asset file before writing anything, so a refusal writes nothing.
     let mut planned: Vec<Planned> = Vec::new();
-    let mut outside = 0usize;
-    let assets_root = a.assets_root.as_deref().unwrap_or(&out_dir);
-    let root_flag = if a.assets_root.is_some() { "--assets-root" } else { "--out" };
     if a.assets {
-        if !assets_root.is_dir() {
-            return Err(CliError::usage(format!("--assets-root {} is not a folder", assets_root.display())));
-        }
         let mut differing: Vec<String> = Vec::new();
         for entry in sc.as_ref().map(|s| s.assets.as_slice()).unwrap_or(&[]) {
             let Some(hash) = entry.hash.as_deref().filter(|_| !entry.missing) else { continue };
@@ -227,9 +217,9 @@ pub fn run(ctx: &Ctx, a: PullArgs) -> CliResult<()> {
                 ctx.out.note(&format!("note: asset {} has an unusable path — not written", entry.reference));
                 continue;
             }
-            let Some(path) = inside(assets_root, &out_dir, &entry.reference) else {
-                ctx.out.note(&format!("note: asset {} is outside {} — not written", entry.reference, root_flag));
-                outside += 1;
+            // Another Member wrote the ref: a file that would land outside `--out` is not written.
+            let Some(path) = inside(&out_dir, &entry.reference) else {
+                ctx.out.note(&format!("note: asset {} has an unusable path — not written", entry.reference));
                 continue;
             };
             let unchanged = match std::fs::read(&path) {
@@ -289,9 +279,6 @@ pub fn run(ctx: &Ctx, a: PullArgs) -> CliResult<()> {
     if a.assets {
         if !planned.is_empty() {
             summary.push_str(&format!("; {written} written, {unchanged} unchanged"));
-        }
-        if outside > 0 {
-            summary.push_str(&format!("; {outside} outside {root_flag}, not written"));
         }
     } else if assets > 0 {
         summary.push_str("; assets not written (--assets)");

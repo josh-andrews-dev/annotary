@@ -29,8 +29,7 @@ impl Store {
             return Ok(None);
         }
         let conn = self.conn();
-        let mut stmt =
-            conn.prepare(
+        let mut stmt = conn.prepare(
             // A site's files are served only from the sandbox origin (ADR 0003), never here.
             "SELECT v.manifest FROM versions v JOIN documents d ON d.id = v.doc_id \
              WHERE d.kind != 'site' AND instr(v.manifest, ?1) > 0 ORDER BY v.at DESC LIMIT 50",
