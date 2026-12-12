@@ -300,14 +300,14 @@ fn assets_are_served_at_a_stable_url_with_content_types_and_derivatives() {
     );
     assert_eq!(status, 201, "{doc}");
 
-    // The original, with its manifest type and immutable caching.
+    // The original, with its manifest type; revalidated, since the answer depends on the caller.
     let (status, headers, body) = get_raw(&ts, Some(&tok), &format!("/a/{}", sha256_hex(&png)));
     assert_eq!(status, 200);
     assert_eq!(body, png);
     assert_eq!(header(&headers, "content-type"), Some("image/png"));
-    assert_eq!(header(&headers, "cache-control"), Some("public, max-age=31536000, immutable"));
+    assert_eq!(header(&headers, "cache-control"), Some("private, no-cache"));
     assert_eq!(header(&headers, "content-disposition"), Some("inline; filename=\"a.png\""));
-    assert_eq!(header(&headers, "etag"), Some(format!("\"{}\"", sha256_hex(&png)).as_str()));
+    assert!(header(&headers, "etag").unwrap().starts_with(&format!("\"{}-", sha256_hex(&png))), "{headers:?}");
     assert!(header(&headers, "content-security-policy").is_none());
     // HEIC: the original as is; `?derivative=1` the web-safe blob (sniffed type); the derivative
     // hash directly too.
@@ -474,6 +474,49 @@ fn an_asset_is_resolved_only_from_vaults_the_caller_can_read() {
     let norm = |b: &[u8]| String::from_utf8_lossy(b).replace(&h, "HASH").replace(&sha256_hex(b"absent"), "HASH");
     assert_eq!(norm(&body), norm(&missing_body), "a hidden blob and a missing one answer alike");
     assert_eq!(get_raw(&ts, Some(&outsider), &format!("/a/{h}")).0, 404);
+
+    // Every other kind of blob a Document names counts, deleted Documents included: rendered
+    // HTML, a Markup's strokes, and the Markdown of a deleted Document.
+    let (status, _) = ts.get(&format!("/api/v1/docs/{beta_doc}/versions/1/html"), Some(&owner));
+    assert_eq!(status, 200);
+    let html_hash = ts.store.versions(&beta_doc).unwrap()[0].html_hash.clone().expect("rendered on read");
+    let markup_strokes = up["strokes"].as_str().unwrap().to_string();
+    let gone_md = upload(&ts, &owner, b"# Gone\n");
+    let (status, gone) =
+        ts.post("/api/v1/docs", Some(&owner), &json!({ "vault": "beta", "name": "gone", "md_hash": gone_md }));
+    assert_eq!(status, 201, "{gone}");
+    let gone_id = gone["id"].as_str().unwrap();
+    let res = ureq::delete(format!("{}/api/v1/docs/{gone_id}", ts.url))
+        .header("Authorization", format!("Bearer {owner}"))
+        .call();
+    assert!(res.is_ok());
+    for hash in [&html_hash, &markup_strokes, &gone_md] {
+        assert_eq!(get_raw(&ts, Some(&breader), &format!("/api/v1/blobs/{hash}")).0, 200, "{hash}");
+        assert_eq!(get_raw(&ts, Some(&writer), &format!("/api/v1/blobs/{hash}")).0, 404, "{hash}");
+    }
+
+    // One URL, a different answer per caller: never cached as shared or immutable, and the ETag
+    // tells the two answers apart.
+    let (_, beta_h, _) = get_raw(&ts, Some(&breader), &format!("/a/{h}"));
+    let (_, alpha_h, _) = get_raw(&ts, Some(&writer), &format!("/a/{h}"));
+    for hd in [&beta_h, &alpha_h] {
+        assert_eq!(header(hd, "cache-control"), Some("private, no-cache"), "{hd:?}");
+    }
+    assert_ne!(header(&beta_h, "etag"), header(&alpha_h, "etag"));
+    let revalidate = |tok: &str, etag: &str| {
+        ureq::get(format!("{}/a/{h}", ts.url))
+            .header("Authorization", format!("Bearer {tok}"))
+            .header("If-None-Match", etag)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    assert_eq!(revalidate(&breader, header(&beta_h, "etag").unwrap()), 304);
+    assert_eq!(revalidate(&writer, header(&beta_h, "etag").unwrap()), 200, "beta's answer is not alpha's");
 
     // The owner reads every Vault.
     for hash in [&h, &d, &beta_md_hash, &alpha_md_hash] {

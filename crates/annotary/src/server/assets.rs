@@ -1,7 +1,7 @@
 //! `GET /a/{hash}[?derivative=1]` — every Asset a Version references, at a stable URL, with the
 //! content type its manifest entry recorded (a derivative is sniffed: PNG or JPEG). This is the
-//! URL the web UI (ticket 10) uses for inline media and new-tab links. Content-addressed ⇒
-//! immutable ⇒ cached forever. `?derivative=1` serves the web-safe derivative when the entry
+//! URL the web UI (ticket 10) uses for inline media and new-tab links. The type and name depend on
+//! the caller's Vaults, so it is `private, no-cache` with an ETag and 304. `?derivative=1` serves the web-safe derivative when the entry
 //! has one, else the original. Needs `read` on some Vault, and the type, derivative and name come
 //! only from manifests in Vaults the caller reads (`Store::asset_info`), so a hash no such Vault
 //! names is a 404 even when another Vault's Documents name it.
@@ -30,6 +30,7 @@ pub async fn get(
     auth: Auth,
     Path(hash): Path<String>,
     Query(q): Query<AssetQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
     require_any_right(&auth, Right::Read, "asset read")?;
     let Some(info) = st.store.asset_info(&hash, &readable_vault_ids(&st, &auth)?)? else {
@@ -59,7 +60,15 @@ pub async fn get(
     } else {
         base
     };
-    let mut resp = bytes.into_response();
+    // One URL answers differently per caller (each reads its own Vaults' manifests), so the
+    // ETag covers what the answer says about the bytes, and caches must revalidate.
+    let label = annotary_sidecar::identity::sha256_hex(format!("{content_type}\0{filename}").as_bytes());
+    let etag = format!("\"{serve_hash}-{}\"", &label[..12]);
+    let fresh = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
+    let mut resp = if fresh { axum::http::StatusCode::NOT_MODIFIED.into_response() } else { bytes.into_response() };
     let h = resp.headers_mut();
     let set = |h: &mut axum::http::HeaderMap, name: header::HeaderName, value: &str| {
         if let Ok(v) = header::HeaderValue::from_str(value) {
@@ -67,10 +76,10 @@ pub async fn get(
         }
     };
     set(h, header::CONTENT_TYPE, &content_type);
-    set(h, header::CACHE_CONTROL, "public, max-age=31536000, immutable");
+    set(h, header::CACHE_CONTROL, "private, no-cache");
     set(h, header::CONTENT_DISPOSITION, &format!("inline; filename=\"{filename}\""));
     set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-    set(h, header::ETAG, &format!("\"{serve_hash}\""));
+    set(h, header::ETAG, &etag);
     if content_type.starts_with("image/svg+xml") {
         // SVG can carry scripts; served same-origin as the app it must never run them.
         set(h, header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'");
