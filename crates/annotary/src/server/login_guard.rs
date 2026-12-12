@@ -94,9 +94,27 @@ pub fn is_loopback(ip: IpAddr) -> bool {
     }
 }
 
-/// Headers a reverse proxy adds for the client it forwards (CMD-17). Tailscale Serve sets
-/// `X-Forwarded-For` and, for a signed-in tailnet user, `Tailscale-User-Login`.
-pub const FORWARDED_HEADERS: [&str; 4] = ["x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login"];
+/// Headers a reverse proxy or CDN adds for the client it forwards (CMD-17); any one of them means
+/// the request is not from a browser on this machine. Tailscale Serve sets `X-Forwarded-For` and,
+/// for a signed-in tailnet user, `Tailscale-User-Login`.
+pub const FORWARDED_HEADERS: [&str; 10] = [
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "tailscale-user-login",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "via",
+    "cf-connecting-ip",
+    "true-client-ip",
+    "cdn-loop",
+];
+
+/// Does a request line's authority (an absolute-form target, or HTTP/2's `:authority`) name this
+/// server by one of its own names? A request without one is judged by its `Host` alone.
+pub fn uri_names_this_server(uri: &axum::http::Uri, server_url: &str) -> bool {
+    uri.authority().is_none_or(|a| is_own_name(a.as_str(), server_url))
+}
 
 /// Is `host` (a `Host` or `Origin` authority, port optional) a name only this machine answers
 /// to: a loopback address, `localhost` or `*.localhost`, or the host of the server's own URL? Any

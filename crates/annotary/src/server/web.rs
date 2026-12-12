@@ -47,11 +47,13 @@ pub fn clear_cookie_header() -> HeaderValue {
 }
 
 /// A browser on this machine: a loopback peer, not a request a local proxy forwarded (CMD-17),
-/// and naming the server by one of its own names (`login_guard::client_ip`).
+/// and naming the server by one of its own names, in `Host` and in the request line
+/// (`login_guard::client_ip`, `login_guard::uri_names_this_server`).
 fn is_loopback(st: &AppState, req: &Request) -> bool {
-    req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|c| {
-        super::login_guard::is_loopback(super::login_guard::client_ip(c.0.ip(), req.headers(), &st.url))
-    })
+    super::login_guard::uri_names_this_server(req.uri(), &st.url)
+        && req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|c| {
+            super::login_guard::is_loopback(super::login_guard::client_ip(c.0.ip(), req.headers(), &st.url))
+        })
 }
 
 fn wants_html(req: &Request) -> bool {
@@ -176,6 +178,7 @@ pub struct LoginQuery {
 pub async fn login_page(
     State(st): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    uri: Uri,
     headers: HeaderMap,
     Query(q): Query<LoginQuery>,
 ) -> Result<Response, ApiError> {
@@ -195,7 +198,9 @@ pub async fn login_page(
         resp
     };
     if !st.store.password_set()? {
-        if super::login_guard::is_loopback(super::login_guard::client_ip(addr.ip(), &headers, &st.url)) {
+        if super::login_guard::uri_names_this_server(&uri, &st.url)
+            && super::login_guard::is_loopback(super::login_guard::client_ip(addr.ip(), &headers, &st.url))
+        {
             let (_, cookie) = loopback_sign_in(&st)?;
             let mut resp = Redirect::to(&next).into_response();
             resp.headers_mut().append(header::SET_COOKIE, cookie);

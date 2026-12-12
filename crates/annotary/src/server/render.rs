@@ -2,7 +2,7 @@
 //!
 //! | route | right | what |
 //! |---|---|---|
-//! | `GET /api/v1/docs/{id}/versions/{n}/html` | read | the Version's rendered HTML (`text/html`); a Version with no HTML or a renderer older than [`annotary_renderer::MIN_RENDERER_VERSION`] is rendered here with the same crate, the blob stored and recorded on the Version (the fallback the ADR allows — never on push) |
+//! | `GET /api/v1/docs/{id}/versions/{n}/html` | read | the Version's rendered HTML (`text/html`); served only once this process has rendered the Version itself and got the same bytes (`ensure_html`); a Version with no HTML, another `renderer`, or other bytes is rendered here with the same crate, the blob stored and recorded on the Version (the fallback the ADR allows — never on push) |
 //! | `POST /api/v1/docs/{id}/rerender` | write | re-render every Version of the Document with this server's renderer, in place → `{id, name, versions, changed, renderer}` |
 //! | `POST /api/v1/rerender` | owner | the same for every Document (deleted ones too) → `{documents, versions, changed, renderer, docs[]}` |
 //!
