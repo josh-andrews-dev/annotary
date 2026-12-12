@@ -735,6 +735,11 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S56-05 — JSON the server embeds in a page escapes every `<`, so a quoted span holding `<!--<script>` leaves the page's own scripts loading (story 117)
 - S56-06 — `config.toml` is created owner-readable only (0600) before any Token is written into it, and a data dir the CLI creates is 0700 (story 27)
 
+## A Document never takes one of the page's ids
+
+- S57-01 — rendered content never carries an `id` or `name` in the page's namespace (`cd` or `cd-…`, any case), a heading's slug included: such an id gets an `h-` prefix, and an in-page link (`#cd-…`) to it gets the same prefix, so links inside the Document still land (story 142)
+- S57-02 — the Document page and a Version page hold exactly one element with each of the page's ids, the page's own; its data block is the page's `<script type="application/json">`, whatever the Document contains (story 117)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -857,7 +862,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 114 — `wait` without DOC covers every readable Document → S08-09
 - 115 — SSE on the events endpoint → S08-10, S11-07, S25-01
 - 116 — in-app what's new → S08-10, S11-07
-- 117 — Document view: margin cards ≥ 850 px, inline below → S10-01, S10-03, S10-11, S10-12, S28-01, S31-05, S56-05
+- 117 — Document view: margin cards ≥ 850 px, inline below → S10-01, S10-03, S10-11, S10-12, S28-01, S31-05, S56-05, S57-02
 - 118 — narrow header line + overlay, no bottom bar → S10-04, S31-05
 - 119 — select → pill → composer (head only) → S11-01, S27-01, S36-01
 - 120 — media → pill → whole-Asset Thread → S11-02, S27-01, S36-01
@@ -882,7 +887,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 139 — sparse history rule shared by CLI and server → S07-08
 - 140 — YAML/JSONL/minified rejected → S02-25
 - 141 — W3C Web Annotation export = a backlog mapping → S02-33
-- 142 — edge render → viewer-agnostic HTML blob + renderer version → S09-02, S09-03, S09-04, S09-06, S09-07, S09-08, S44-01, S44-02, S44-03, S44-04, S44-05, S56-01
+- 142 — edge render → viewer-agnostic HTML blob + renderer version → S09-02, S09-03, S09-04, S09-06, S09-07, S09-08, S44-01, S44-02, S44-03, S44-04, S44-05, S56-01, S57-01
 - 143 — server fallback renderer + `rerender` → S09-09, S09-10, S09-11
 - 144 — CLI submits `placements[]`, server spot-verifies → S07-06, S07-07, S07-16, S09-08
 - 145 — renderer/diff/sidecar crates build to WASM → S07-15, S09-12

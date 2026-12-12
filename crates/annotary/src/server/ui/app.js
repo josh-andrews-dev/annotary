@@ -33,7 +33,7 @@ function main() {
   window.cdq = null; // a previous embed page's Questions hook
   var app = document.querySelector('.cd-app');
   if (!app) return;
-  var dataEl = document.getElementById('cd-data');
+  var dataEl = document.querySelector('script#cd-data');
   var D = null;
   try { D = dataEl ? JSON.parse(dataEl.textContent) : null; } catch (e) { D = null; }
   var docEl = app.querySelector('.cd-doc');

@@ -580,6 +580,13 @@ fn emit_tag(tag: &OpenTag, policy: &Policy, manifest: &Manifest<'_>, out: &mut S
                 }
             }
         }
+        if let Some(v) = value.as_deref() {
+            match an {
+                "id" | "name" => value = Some(crate::own_id(v).into_owned()),
+                "href" => value = Some(crate::own_fragment(v).into_owned()),
+                _ => {}
+            }
+        }
         attrs.push((an.to_string(), value));
     }
     if name == "img"
