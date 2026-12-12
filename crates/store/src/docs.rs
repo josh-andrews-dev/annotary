@@ -372,8 +372,8 @@ impl Store {
             };
             input.questions = Some(annotary_renderer::questions::to_json(&found.questions));
         }
-        fail::fail_point!("docs.before_commit_tx");
         let id = self.tx(|tx| {
+            fail::fail_point!("docs.before_commit_tx"); // inside the guard, as a sweep would be
             self.blobs_present(&input)?;
             let vault: Option<String> =
                 tx.query_row("SELECT name FROM vaults WHERE id = ?1", [vault_id], |r| r.get(0)).optional()?;
@@ -435,8 +435,8 @@ impl Store {
         let declaration = input.actions_available.as_ref().map(crate::actions::validate_declaration).transpose()?; // ticket 05
         let hash = identity_of(&input.md_hash, &input.manifest);
         let site = input.kind == DocKind::Site;
-        fail::fail_point!("docs.before_commit_tx");
         let (number, already, head_moved, discarded, reanchored) = self.tx(|tx| {
+            fail::fail_point!("docs.before_commit_tx"); // inside the guard, as a sweep would be
             self.blobs_present(&input)?;
             let row: Option<(Option<String>, String)> = tx
                 .query_row("SELECT deleted_at, kind FROM documents WHERE id = ?1", [doc_id], |r| {

@@ -1,5 +1,5 @@
-//! A blob removed after a commit's early checks and before its transaction: the commit checks
-//! again inside the transaction and refuses with `blob_missing`, writing no Version.
+//! A blob removed inside a commit's transaction, before its blob check (where a sweep holding the
+//! same guard would be): the commit refuses with `blob_missing` and writes no Version.
 //! Lives in its own test binary because `fail` failpoints are process-global.
 
 use annotary::testing::TestServer;
