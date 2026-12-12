@@ -35,14 +35,25 @@ pub use assets::{Asset, Kind};
 pub use html::{Options, Rendered, render};
 
 /// Renderer version recorded on every Version (`renderer` field). Bump on any output change.
-pub const RENDERER_VERSION: &str = "1.2.0";
+pub const RENDERER_VERSION: &str = "1.2.1";
 
-/// Is `id` in the web page's own namespace (`cd`, `cd-…`, any case)? The page that shows a
-/// Document owns every such id, so rendered content never carries one as an `id` or `name`.
+/// Is `id` one the web page that shows a Document owns (any case)? Its own ids (`cd`, `cd-…`) and
+/// every `window` property its scripts read that a named element could shadow ([`PAGE_GLOBALS`],
+/// `__cd…`, `__annotary…`). Rendered content never carries one as an `id` or `name`.
 pub fn page_owned_id(id: &str) -> bool {
     let id = id.trim().to_ascii_lowercase();
-    id == "cd" || id.starts_with("cd-")
+    id == "cd"
+        || id.starts_with("cd-")
+        || id.starts_with("__cd")
+        || id.starts_with("__annotary")
+        || PAGE_GLOBALS.contains(&id.as_str())
 }
+
+/// The `window` properties the page scripts (`server/ui/*.js`) read by name that an element's
+/// `id` could otherwise stand in for, lowercase. `crates/annotary/tests/page_globals.rs` holds
+/// every `window.NAME` in those scripts to this list or to the browser's own unshadowable names.
+pub const PAGE_GLOBALS: &[&str] =
+    &["cdsite", "cdq", "annotaryembed", "addeventlistener", "removeeventlistener", "dispatchevent"];
 
 /// An `id` / `name` as rendered: one in the page's namespace gets an `h-` prefix.
 pub fn own_id(id: &str) -> std::borrow::Cow<'_, str> {
