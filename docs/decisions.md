@@ -687,3 +687,17 @@ IDs, because internal Document links pointing to them would break. `app.js` also
 from a `script#cd-data` element (the page's own; rendered content never contains a `<script>`),
 using a selector rather than adding a comment to `app.js`, which is inlined into every page under a
 byte ceiling.
+
+## 2026-12-12: an Asset is resolved only from Vaults the caller can read
+
+A blob is content-addressed and shared across Vaults, so the same hash can appear in manifests
+across Vaults with different types, names, and derivatives. `/a/{hash}` used to read whichever
+manifest was newest anywhere, and `GET /api/v1/blobs/{hash}` served any blob to anyone with `read`
+on any Vault. Chose to scope both to the caller's readable Vaults (every Vault for the owner):
+`Store::asset_info` reads only manifests of Documents in those Vaults, and the blob route serves
+bytes only when one of those Vaults names the hash (a Version's Markdown, manifest entry,
+derivative, or rendered HTML, or a Markup on a Document there), returning the same 404 as a missing
+blob otherwise. Rejected returning 403 for a blob named by another Vault, because it would reveal
+that the blob exists. Rejected tying blobs to a Vault in storage, because Tenant-wide deduplication
+(story 54) requires one copy per hash. An uploaded blob that has not yet been committed is
+unreadable until a Version names it; no client reads one back before its commit.

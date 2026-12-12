@@ -1,9 +1,10 @@
 //! `GET /a/{hash}[?derivative=1]` — every Asset a Version references, at a stable URL, with the
 //! content type its manifest entry recorded (a derivative is sniffed: PNG or JPEG). This is the
-//! URL the web UI (ticket 10) uses for inline media and new-tab links. Content-addressed ⇒
-//! immutable ⇒ cached forever. `?derivative=1` serves the web-safe derivative when the entry
-//! has one, else the original. Needs `read` on some Vault (like `/api/v1/blobs/{hash}`;
-//! ticket 10/12 add the browser cookie to `Auth`).
+//! URL the web UI (ticket 10) uses for inline media and new-tab links. The type and name depend on
+//! the caller's Vaults, so it is `private, no-cache` with an ETag and 304. `?derivative=1` serves the web-safe derivative when the entry
+//! has one, else the original. Needs `read` on some Vault, and the type, derivative and name come
+//! only from manifests in Vaults the caller reads (`Store::asset_info`), so a hash no such Vault
+//! names is a 404 even when another Vault's Documents name it.
 
 use axum::extract::{Path, Query, State};
 use axum::http::header;
@@ -14,7 +15,7 @@ use annotary_store::Right;
 
 use super::app::AppState;
 use super::auth::Auth;
-use super::blobs::require_any_right;
+use super::blobs::{readable_vault_ids, require_any_right};
 use super::error::ApiError;
 use crate::assets::types::{Kind, by_content_type, sniff_derivative_type};
 
@@ -33,9 +34,10 @@ pub async fn get(
     auth: Auth,
     Path(hash): Path<String>,
     Query(q): Query<AssetQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
     require_any_right(&auth, Right::Read, "asset read")?;
-    let Some(info) = st.store.asset_info(&hash)? else {
+    let Some(info) = st.store.asset_info(&hash, &readable_vault_ids(&st, &auth)?)? else {
         return Err(ApiError::not_found(format!("no Asset {hash}"))
             .hint("Assets are addressed by the hash in a Version's manifest"));
     };
@@ -68,7 +70,15 @@ pub async fn get(
     } else {
         base
     };
-    let mut resp = bytes.into_response();
+    // One URL answers differently per caller (each reads its own Vaults' manifests), so the
+    // ETag covers what the answer says about the bytes, and caches must revalidate.
+    let label = annotary_sidecar::identity::sha256_hex(format!("{content_type}\0{filename}").as_bytes());
+    let etag = format!("\"{serve_hash}-{}\"", &label[..12]);
+    let fresh = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
+    let mut resp = if fresh { axum::http::StatusCode::NOT_MODIFIED.into_response() } else { bytes.into_response() };
     let h = resp.headers_mut();
     let set = |h: &mut axum::http::HeaderMap, name: header::HeaderName, value: &str| {
         if let Ok(v) = header::HeaderValue::from_str(value) {
@@ -76,11 +86,11 @@ pub async fn get(
         }
     };
     set(h, header::CONTENT_TYPE, &content_type);
-    set(h, header::CACHE_CONTROL, "public, max-age=31536000, immutable");
+    set(h, header::CACHE_CONTROL, "private, no-cache");
     let disposition = if known { "inline" } else { "attachment" };
     set(h, header::CONTENT_DISPOSITION, &format!("{disposition}; filename=\"{filename}\""));
     set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-    set(h, header::ETAG, &format!("\"{serve_hash}\""));
+    set(h, header::ETAG, &etag);
     // Pushed bytes are served on the app's origin: opened as a page they must never run there.
     // Video, audio and PDF are left out: their built-in viewers do not open under `sandbox`.
     let kind = matched.map(|t| t.kind);

@@ -23,18 +23,22 @@ pub struct AssetInfo {
 }
 
 impl Store {
-    /// The first manifest entry (newest Version first) whose `hash` or `derivative` is `hash`.
-    pub fn asset_info(&self, hash: &str) -> Result<Option<AssetInfo>> {
-        if !crate::blobs::is_blob_hash(hash) {
+    /// The first manifest entry (newest Version first) whose `hash` or `derivative` is `hash`,
+    /// among Versions of Documents in `vault_ids` only: what one Vault's readers learn about a
+    /// blob never depends on another Vault's manifests.
+    pub fn asset_info(&self, hash: &str, vault_ids: &[String]) -> Result<Option<AssetInfo>> {
+        if !crate::blobs::is_blob_hash(hash) || vault_ids.is_empty() {
             return Ok(None);
         }
+        let vaults = serde_json::to_string(vault_ids).unwrap_or_else(|_| "[]".into());
         let conn = self.conn();
         let mut stmt = conn.prepare(
             // A site's files are served only from the sandbox origin (ADR 0003), never here.
             "SELECT v.manifest FROM versions v JOIN documents d ON d.id = v.doc_id \
-             WHERE d.kind != 'site' AND instr(v.manifest, ?1) > 0 ORDER BY v.at DESC LIMIT 50",
+             WHERE d.kind != 'site' AND d.vault_id IN (SELECT value FROM json_each(?2)) \
+             AND instr(v.manifest, ?1) > 0 ORDER BY v.at DESC LIMIT 50",
         )?;
-        let rows = stmt.query_map(params![hash], |r| r.get::<_, String>(0))?;
+        let rows = stmt.query_map(params![hash, vaults], |r| r.get::<_, String>(0))?;
         for row in rows {
             let manifest: serde_json::Value = serde_json::from_str(&row?).unwrap_or_default();
             let Some(entries) = manifest.as_array() else { continue };
@@ -62,6 +66,28 @@ impl Store {
             }
         }
         Ok(None)
+    }
+
+    /// Whether a Document in `vault_ids` names `hash`: a Version's Markdown, manifest entry or
+    /// derivative, or rendered HTML, or a Markup's image or strokes. Deleted Documents count,
+    /// like the GC's references.
+    pub fn blob_named_in(&self, hash: &str, vault_ids: &[String]) -> Result<bool> {
+        if !crate::blobs::is_blob_hash(hash) || vault_ids.is_empty() {
+            return Ok(false);
+        }
+        let vaults = serde_json::to_string(vault_ids).unwrap_or_else(|_| "[]".into());
+        let found: bool = self.conn().query_row(
+            "WITH docs AS (SELECT id FROM documents WHERE vault_id IN (SELECT value FROM json_each(?2))) \
+             SELECT EXISTS (SELECT 1 FROM versions v WHERE v.doc_id IN (SELECT id FROM docs) AND ( \
+                 v.md_hash = ?1 OR v.html_hash = ?1 OR (instr(v.manifest, ?1) > 0 AND EXISTS ( \
+                     SELECT 1 FROM json_each(v.manifest) e \
+                     WHERE json_extract(e.value, '$.hash') = ?1 OR json_extract(e.value, '$.derivative') = ?1)))) \
+             OR EXISTS (SELECT 1 FROM comment_markups m WHERE m.doc_id IN (SELECT id FROM docs) \
+                 AND (m.image_hash = ?1 OR m.strokes_hash = ?1))",
+            params![hash, vaults],
+            |r| r.get(0),
+        )?;
+        Ok(found)
     }
 }
 
@@ -138,17 +164,23 @@ mod tests {
         assert!(refs.contains(&deriv) && refs.contains(&heic) && refs.contains(&png2));
         assert!(store.gc_blobs(Duration::ZERO).unwrap().is_empty());
         // asset_info: originals by hash, derivatives by their hash
-        let info = store.asset_info(&heic).unwrap().unwrap();
+        let all = vec![out.vault.id.clone()];
+        assert_eq!(store.asset_info(&heic, &[]).unwrap(), None, "no Vault, no answer");
+        let info = store.asset_info(&heic, &all).unwrap().unwrap();
         assert_eq!(
             (info.reference.as_str(), info.content_type.as_str(), info.is_derivative),
             ("img/p.heic", "image/heic", false)
         );
         assert_eq!(info.derivative.as_deref(), Some(deriv.as_str()));
-        let dinfo = store.asset_info(&deriv).unwrap().unwrap();
+        let dinfo = store.asset_info(&deriv, &all).unwrap().unwrap();
         assert_eq!((dinfo.reference.as_str(), dinfo.is_derivative), ("img/p.heic", true));
-        assert_eq!(store.asset_info(&png).unwrap().unwrap().reference, "img/a.png", "older Versions still answer");
-        assert_eq!(store.asset_info(&sha256_hex(b"unknown")).unwrap(), None);
-        assert_eq!(store.asset_info("nope").unwrap(), None);
+        assert_eq!(
+            store.asset_info(&png, &all).unwrap().unwrap().reference,
+            "img/a.png",
+            "older Versions still answer"
+        );
+        assert_eq!(store.asset_info(&sha256_hex(b"unknown"), &all).unwrap(), None);
+        assert_eq!(store.asset_info("nope", &all).unwrap(), None);
         // purge: blobs only this Document referenced go (incl. the derivative), shared ones stay
         let other = store
             .create_document(

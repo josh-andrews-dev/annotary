@@ -406,7 +406,11 @@ fn endpoints() -> Vec<Endpoint> {
             send(ts, "PUTBYTES", &format!("/api/v1/blobs/{hash}"), tok(c).as_deref(), None)
         }),
         ep("GET blobs/{hash}", Need::AnyVault(Right::Read), move |ts, c, _| {
-            let (hash, _) = ts.store.put_blob(b"# blob\n").unwrap();
+            // A Document in `notes` names the blob (unnamed in a readable Vault ⇒ 404 regardless).
+            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let (hash, _) = ts.store.put_blob(format!("# blob {n}\n").as_bytes()).unwrap();
+            let v = ts.store.vault_by_name("notes").unwrap().unwrap();
+            ts.store.create_document(&ts.owner_id, &v.id, PushInput::new(format!("b{n}"), hash.clone())).unwrap();
             send(ts, "GET", &format!("/api/v1/blobs/{hash}"), tok(c).as_deref(), None)
         }),
         // documents

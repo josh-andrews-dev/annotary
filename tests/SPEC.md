@@ -96,7 +96,7 @@ markers in implementation code — only in tests.
 - S03-09 — Version identity covers the sorted `(ref, hash)` manifest: an asset-only change (same Markdown) makes a new Version (story 46)
 - S03-10 — caps of 2 MB Markdown / 100 MB per Asset / 500 MB per Version are server constants enforced with typed rejections (413 `too_large` → exit 5); the CLI checks the same constants before uploading (story 53)
 - S03-11 — two-phase upload: the client sends the manifest (`{md_hash, assets[]}`) to `blobs/check`, the server lists the lacking hashes, the client uploads only those, then commits; blobs are content-addressed and de-duplicated Tenant-wide (across Documents); the server validates the manifest at commit (every blob present, shape) (story 54)
-- S03-12 — the server serves every referenced blob at `/a/{hash}` with the manifest's content type (immutable caching; `?derivative=1` selects the web-safe derivative when there is one) (Implementation → API surface)
+- S03-12 — the server serves every referenced blob at `/a/{hash}` with the manifest's content type (private caching that revalidates by ETag, since the type and name follow the caller's Vaults; `?derivative=1` selects the web-safe derivative when there is one) (Implementation → API surface)
 - S03-13 — `pull --assets` writes each Asset (recursive `.md` Assets and theirs included) to its referenced relative path, creating directories; a same-hash file is skipped, a differing file refuses the pull (exit 5) unless `--force`, missing Assets are skipped with a note; the stderr summary is `N threads, M assets (K missing: …)` (stories 64, 65)
 - S03-14 — the Sidecar `assets[]` lists `base_version`'s manifest as `{ref, hash, size, type, missing?, via?}` and round-trips through pull → parse → emit (story 135)
 - S03-15 — push prints `warning:` lines and `assets: N referenced, M new (SIZE), K missing (…)` on stderr (nothing when nothing is referenced); `--json` carries `warnings[]` and `assets` (story 59)
@@ -768,6 +768,10 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S61-01 — loopback trust ends at any header a proxy or CDN adds (`X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `CDN-Loop`, beside the earlier four), and at a request line whose authority names another host whatever `Host` says (story 24)
 - S61-02 — `GET /api/v1/blobs/{hash}` answers `application/octet-stream` with `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment` (story 121)
 
+## An Asset is what the caller's Vaults say it is
+
+- S64-01 — `/a/{hash}` takes an Asset's content type, derivative and file name only from Version manifests of Documents in Vaults the caller can read (the owner reads every Vault), so two Vaults that name the same blob each get their own; `GET /api/v1/blobs/{hash}` serves bytes only when a Vault the caller can read names the hash (a Version's Markdown, manifest entry or derivative, or rendered HTML, or a Markup on a Document there) and otherwise answers 404, as for a missing blob (story 30)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -803,7 +807,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08, S56-06
 - 28 — exit 3 message (env var, `--profile`, `login`, profiles) → S01-15
 - 29 — exit 4 names the Right + `member grant` hint → S01-07, S06-01, S06-14
-- 30 — Rights = read/comment/action/write per Vault → S02-31, S04-17, S05-13, S06-01, S26-09
+- 30 — Rights = read/comment/action/write per Vault → S02-31, S04-17, S05-13, S06-01, S26-09, S64-01
 - 31 — Grant `{vault | *, rights[]}`, `*` covers later Vaults → S06-01, S06-02
 - 32 — owner-only operations, never grantable → S02-31, S06-03, S12-04, S12-05, S29-20, S13-07, S26-01, S26-02, S26-03, S26-09
 - 33 — last owner un-demotable → S06-04
