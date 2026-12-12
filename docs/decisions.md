@@ -662,14 +662,14 @@ read; rejected leaving old renders as they are because they can hold the links t
 
 ## 2026-12-12: an Asset is resolved only from Vaults the caller can read
 
-A blob is content-addressed and shared across Vaults, so the same hash can appear in manifests in
-two Vaults with different types, names and derivatives. `/a/{hash}` used to read whichever manifest
-was newest anywhere, and `GET /api/v1/blobs/{hash}` served any blob to anyone with `read` on some
-Vault. Chose to scope both to the caller's readable Vaults (every Vault for the owner):
+A blob is content-addressed and shared across Vaults, so the same hash can appear in manifests
+across Vaults with different types, names, and derivatives. `/a/{hash}` used to read whichever
+manifest was newest anywhere, and `GET /api/v1/blobs/{hash}` served any blob to anyone with `read`
+on any Vault. Chose to scope both to the caller's readable Vaults (every Vault for the owner):
 `Store::asset_info` reads only manifests of Documents in those Vaults, and the blob route serves
-bytes only when one of those Vaults names the hash (a Version's Markdown, manifest entry or
-derivative, or rendered HTML, or a Markup on a Document there), with the same 404 as a missing blob
-otherwise. Rejected a 403 for a blob another Vault names, because it would say the blob exists.
-Rejected tying blobs to a Vault in storage, because Tenant-wide de-duplication (story 54) needs one
-copy per hash. A blob uploaded but not yet committed is unreadable until a Version names it; no
-client reads one back before its commit.
+bytes only when one of those Vaults names the hash (a Version's Markdown, manifest entry,
+derivative, or rendered HTML, or a Markup on a Document there), returning the same 404 as a missing
+blob otherwise. Rejected returning 403 for a blob named by another Vault, because it would reveal
+that the blob exists. Rejected tying blobs to a Vault in storage, because Tenant-wide deduplication
+(story 54) requires one copy per hash. An uploaded blob that has not yet been committed is
+unreadable until a Version names it; no client reads one back before its commit.
