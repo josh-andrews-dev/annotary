@@ -659,3 +659,17 @@ emits, including targets that resolve as written; rejected stripping those chara
 output because the check, not a rewrite, is what keeps the scheme honest. Chose to raise
 `MIN_RENDERER_VERSION` to 1.1.1 with `RENDERER_VERSION` so stored HTML from 1.1.0 renders again on
 read; rejected leaving old renders as they are because they can hold the links this fix refuses.
+
+## 2026-12-12: an Asset is resolved only from Vaults the caller can read
+
+A blob is content-addressed and shared across Vaults, so the same hash can appear in manifests in
+two Vaults with different types, names and derivatives. `/a/{hash}` used to read whichever manifest
+was newest anywhere, and `GET /api/v1/blobs/{hash}` served any blob to anyone with `read` on some
+Vault. Chose to scope both to the caller's readable Vaults (every Vault for the owner):
+`Store::asset_info` reads only manifests of Documents in those Vaults, and the blob route serves
+bytes only when one of those Vaults names the hash (a Version's Markdown, manifest entry or
+derivative, or rendered HTML, or a Markup on a Document there), with the same 404 as a missing blob
+otherwise. Rejected a 403 for a blob another Vault names, because it would say the blob exists.
+Rejected tying blobs to a Vault in storage, because Tenant-wide de-duplication (story 54) needs one
+copy per hash. A blob uploaded but not yet committed is unreadable until a Version names it; no
+client reads one back before its commit.

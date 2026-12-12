@@ -2,8 +2,9 @@
 //! content type its manifest entry recorded (a derivative is sniffed: PNG or JPEG). This is the
 //! URL the web UI (ticket 10) uses for inline media and new-tab links. Content-addressed ⇒
 //! immutable ⇒ cached forever. `?derivative=1` serves the web-safe derivative when the entry
-//! has one, else the original. Needs `read` on some Vault (like `/api/v1/blobs/{hash}`;
-//! ticket 10/12 add the browser cookie to `Auth`).
+//! has one, else the original. Needs `read` on some Vault, and the type, derivative and name come
+//! only from manifests in Vaults the caller reads (`Store::asset_info`), so a hash no such Vault
+//! names is a 404 even when another Vault's Documents name it.
 
 use axum::extract::{Path, Query, State};
 use axum::http::header;
@@ -14,7 +15,7 @@ use annotary_store::Right;
 
 use super::app::AppState;
 use super::auth::Auth;
-use super::blobs::require_any_right;
+use super::blobs::{readable_vault_ids, require_any_right};
 use super::error::ApiError;
 use crate::assets::types::sniff_derivative_type;
 
@@ -31,7 +32,7 @@ pub async fn get(
     Query(q): Query<AssetQuery>,
 ) -> Result<Response, ApiError> {
     require_any_right(&auth, Right::Read, "asset read")?;
-    let Some(info) = st.store.asset_info(&hash)? else {
+    let Some(info) = st.store.asset_info(&hash, &readable_vault_ids(&st, &auth)?)? else {
         return Err(ApiError::not_found(format!("no Asset {hash}"))
             .hint("Assets are addressed by the hash in a Version's manifest"));
     };

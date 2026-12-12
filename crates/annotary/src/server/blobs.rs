@@ -9,8 +9,9 @@
 //!   read as a stream and capped, never buffered past the cap).
 //! - `GET /api/v1/blobs/{hash}` → the raw bytes (`application/octet-stream`).
 //!
-//! Uploading needs `write` on some Vault, reading `read` on some Vault (a blob is not tied to a
-//! Vault; hashes are unguessable). The web-facing `/a/{hash}` route with content types lives in
+//! Uploading needs `write` on some Vault. Reading needs `read` on a Vault where a Document names
+//! the hash ([`annotary_store::Store::blob_named_in`]); otherwise it is the same 404 as a missing
+//! blob, so the answer says nothing about what other Vaults hold. The web-facing `/a/{hash}` route with content types lives in
 //! `assets.rs`; the caps are `annotary_store::caps` and the commit-time manifest checks
 //! `annotary_store::manifest`.
 
@@ -47,6 +48,15 @@ pub(crate) fn require_any_right(auth: &Auth, right: Right, what: &str) -> Result
         )
         .hint(format!("ask an owner: annotary member grant {} VAULT {right}", auth.0.handle)))
     }
+}
+
+/// The ids of the Vaults the caller reads: every Vault for an owner, else those their Grants give
+/// `read` on.
+pub(crate) fn readable_vault_ids(st: &AppState, auth: &Auth) -> Result<Vec<String>, ApiError> {
+    if auth.0.is_owner() {
+        return Ok(st.store.list_vaults()?.into_iter().map(|v| v.id).collect());
+    }
+    Ok(super::vaults::readable_vaults(st, auth)?.into_iter().map(|v| v.id).collect())
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -157,8 +167,12 @@ async fn read_capped(mut body: Body, cap: u64) -> Result<Vec<u8>, ApiError> {
 
 pub async fn get(State(st): State<AppState>, auth: Auth, Path(hash): Path<String>) -> Result<Response, ApiError> {
     require_any_right(&auth, Right::Read, "blob read")?;
+    let not_found = || ApiError::not_found(format!("no blob {hash}"));
+    if !st.store.blob_named_in(&hash, &readable_vault_ids(&st, &auth)?)? {
+        return Err(not_found());
+    }
     let Some(bytes) = st.store.read_blob(&hash)? else {
-        return Err(ApiError::not_found(format!("no blob {hash}")));
+        return Err(not_found());
     };
     Ok(([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response())
 }

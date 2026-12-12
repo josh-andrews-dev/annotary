@@ -726,6 +726,10 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S55-03 — the list's top bar stays one row at 1440 px and keeps wrapping below 850 px, and a site whose Name is long keeps its header one row at 1440 px (story 174)
 - S55-04 — from 850 px up no part of the Document header overlaps another and nothing scrolls sideways: a long Vault name, a deleted Document's `deleted` chip and Restore, and an iPad's "Open in Annotary" chip each count at their full width, so the controls wrap rather than overlap (story 174)
 
+## An Asset is what the caller's Vaults say it is
+
+- S64-01 — `/a/{hash}` takes an Asset's content type, derivative and file name only from Version manifests of Documents in Vaults the caller can read (the owner reads every Vault), so two Vaults that name the same blob each get their own; `GET /api/v1/blobs/{hash}` serves bytes only when a Vault the caller can read names the hash (a Version's Markdown, manifest entry or derivative, or rendered HTML, or a Markup on a Document there) and otherwise answers 404, as for a missing blob (story 30)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -761,7 +765,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08
 - 28 — exit 3 message (env var, `--profile`, `login`, profiles) → S01-15
 - 29 — exit 4 names the Right + `member grant` hint → S01-07, S06-01, S06-14
-- 30 — Rights = read/comment/action/write per Vault → S02-31, S04-17, S05-13, S06-01, S26-09
+- 30 — Rights = read/comment/action/write per Vault → S02-31, S04-17, S05-13, S06-01, S26-09, S64-01
 - 31 — Grant `{vault | *, rights[]}`, `*` covers later Vaults → S06-01, S06-02
 - 32 — owner-only operations, never grantable → S02-31, S06-03, S12-04, S12-05, S29-20, S13-07, S26-01, S26-02, S26-03, S26-09
 - 33 — last owner un-demotable → S06-04

@@ -367,3 +367,117 @@ fn assets_are_served_at_a_stable_url_with_content_types_and_derivatives() {
     assert_eq!(sc.assets[1].content_type, "image/heic");
     assert_eq!(sc.assets[1].size, Some(heic.len() as u64));
 }
+
+// spec: S64-01
+#[test]
+fn an_asset_is_resolved_only_from_vaults_the_caller_can_read() {
+    use annotary_store::Right;
+    let ts = TestServer::start();
+    let owner = ts.owner_token.clone();
+    ts.create_vault("alpha");
+    ts.create_vault("beta");
+    ts.create_vault("gamma");
+    // @writer: write on alpha only; @breader: read on beta only; @outsider: read on gamma only.
+    let member = |handle: &str, vault: &str, rights: &[Right]| {
+        let (id, tok) = ts.add_member(handle);
+        ts.store.grant(&ts.owner_id, &id, "*", &[]).unwrap();
+        ts.store.grant(&ts.owner_id, &id, vault, rights).unwrap();
+        tok
+    };
+    let writer = member("writer", "alpha", &[Right::Write]);
+    let breader = member("breader", "beta", &[Right::Read]);
+    let outsider = member("outsider", "gamma", &[Right::Read]);
+
+    // beta's Document names H as a TIFF with a PNG derivative.
+    let tiff = fixture("a.tiff");
+    let deriv = fixture("a.png");
+    let h = upload(&ts, &owner, &tiff);
+    let d = upload(&ts, &owner, &deriv);
+    let beta_md = b"# Beta\n\n![p](img/photo.tiff)\n";
+    let beta_md_hash = upload(&ts, &owner, beta_md);
+    let (status, body) = ts.post(
+        "/api/v1/docs",
+        Some(&owner),
+        &json!({ "vault": "beta", "name": "beta-plan", "md_hash": beta_md_hash, "manifest": [
+            { "ref": "img/photo.tiff", "hash": h, "size": tiff.len(), "type": "image/tiff", "derivative": d },
+        ] }),
+    );
+    assert_eq!(status, 201, "{body}");
+    let beta_doc = body["id"].as_str().unwrap().to_string();
+
+    // A Markup on a Comment of beta's Document: its blobs are named in beta too.
+    let png = include_bytes!("../../../fixtures/markup/cross-out.png");
+    let strokes: Value = serde_json::from_str(include_str!("../../../fixtures/markup/cross-out.strokes.json")).unwrap();
+    let image = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
+    let (status, up) = ts.post(
+        &format!("/api/v1/docs/{beta_doc}/markups"),
+        Some(&owner),
+        &json!({ "image": image, "strokes": strokes }),
+    );
+    assert_eq!(status, 201, "{up}");
+    let markup_image = up["image"].as_str().unwrap().to_string();
+    let (status, body) = ts.post(
+        &format!("/api/v1/docs/{beta_doc}/threads"),
+        Some(&owner),
+        &json!({ "subject": "document", "body": "see", "markup": up["id"] }),
+    );
+    assert_eq!(status, 201, "{body}");
+
+    // Later, @writer pushes a Document in alpha naming the same bytes as a GIF, no derivative.
+    let alpha_md = b"# Alpha\n\n![s](shot.gif)\n";
+    let alpha_md_hash = upload(&ts, &writer, alpha_md);
+    let (status, body) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &json!({ "vault": "alpha", "name": "alpha-plan", "md_hash": alpha_md_hash, "manifest": [
+            { "ref": "shot.gif", "hash": h, "size": tiff.len(), "type": "image/gif" },
+        ] }),
+    );
+    assert_eq!(status, 201, "{body}");
+
+    // A reader of beta gets beta's type, derivative and name.
+    let (status, hd, bytes) = get_raw(&ts, Some(&breader), &format!("/a/{h}"));
+    assert_eq!(status, 200);
+    assert_eq!(header(&hd, "content-type"), Some("image/tiff"));
+    assert_eq!(header(&hd, "content-disposition"), Some("inline; filename=\"photo.tiff\""));
+    assert_eq!(bytes, tiff);
+    let (status, hd, bytes) = get_raw(&ts, Some(&breader), &format!("/a/{h}?derivative=1"));
+    assert_eq!(status, 200);
+    assert_eq!(header(&hd, "content-type"), Some("image/png"));
+    assert_eq!(header(&hd, "content-disposition"), Some("inline; filename=\"photo.png\""));
+    assert_eq!(bytes, deriv);
+
+    // A reader of alpha only gets alpha's: a GIF named shot.gif, with no derivative to offer.
+    let (status, hd, _) = get_raw(&ts, Some(&writer), &format!("/a/{h}"));
+    assert_eq!(status, 200);
+    assert_eq!(header(&hd, "content-type"), Some("image/gif"));
+    assert_eq!(header(&hd, "content-disposition"), Some("inline; filename=\"shot.gif\""));
+    let (status, hd, bytes) = get_raw(&ts, Some(&writer), &format!("/a/{h}?derivative=1"));
+    assert_eq!(status, 200);
+    assert_eq!(header(&hd, "content-type"), Some("image/gif"));
+    assert_eq!(bytes, tiff, "alpha's entry has no derivative, so the original is served");
+    // beta's derivative and Markdown are named only in beta.
+    for hash in [&d, &beta_md_hash, &markup_image] {
+        assert_eq!(get_raw(&ts, Some(&writer), &format!("/a/{hash}")).0, 404, "{hash}");
+        assert_eq!(get_raw(&ts, Some(&writer), &format!("/api/v1/blobs/{hash}")).0, 404, "{hash}");
+    }
+    assert_eq!(get_raw(&ts, Some(&writer), &format!("/api/v1/blobs/{h}")).0, 200);
+    assert_eq!(get_raw(&ts, Some(&breader), &format!("/api/v1/blobs/{d}")).0, 200);
+    assert_eq!(get_raw(&ts, Some(&breader), &format!("/api/v1/blobs/{beta_md_hash}")).0, 200);
+    assert_eq!(get_raw(&ts, Some(&breader), &format!("/api/v1/blobs/{markup_image}")).0, 200);
+
+    // A caller whose readable Vaults name nothing gets the same 404 as for a blob that is not there.
+    let (status, _, missing_body) = get_raw(&ts, Some(&outsider), &format!("/api/v1/blobs/{}", sha256_hex(b"absent")));
+    assert_eq!(status, 404);
+    let (status, _, body) = get_raw(&ts, Some(&outsider), &format!("/api/v1/blobs/{h}"));
+    assert_eq!(status, 404);
+    let norm = |b: &[u8]| String::from_utf8_lossy(b).replace(&h, "HASH").replace(&sha256_hex(b"absent"), "HASH");
+    assert_eq!(norm(&body), norm(&missing_body), "a hidden blob and a missing one answer alike");
+    assert_eq!(get_raw(&ts, Some(&outsider), &format!("/a/{h}")).0, 404);
+
+    // The owner reads every Vault.
+    for hash in [&h, &d, &beta_md_hash, &alpha_md_hash] {
+        assert_eq!(get_raw(&ts, Some(&owner), &format!("/api/v1/blobs/{hash}")).0, 200, "{hash}");
+    }
+    assert_eq!(get_raw(&ts, Some(&owner), &format!("/a/{h}?derivative=1")).0, 200);
+}
