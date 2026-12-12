@@ -742,7 +742,7 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 
 ## A Document never stands in for one of the page scripts' globals
 
-- S60-01 — rendered content gives an `h-` prefix to any `id` equal to a `window` property the page scripts read (`AnnotaryEmbed`, `cdSite`, `cdq`, `__cd…`, `__annotary…`, the event-target methods, any case), and keeps `name` only on links (story 142)
+- S60-01 — rendered content gives an `h-` prefix to any `id` equal to a `window` property the page scripts read (`AnnotaryEmbed`, `cdSite`, `cdq`, `__cd…`, `__annotary…`, the event-target methods, any case), and drops `name` on the elements a browser exposes by name (`img`, `embed`, `object`, `form`, `iframe`), keeping it on links and `details` groups (story 142)
 - S60-02 — every `window.NAME` the page scripts read is either the browser's own (defined on the window or `Window.prototype`) or one rendered content cannot take; a new one fails a test until it is listed (story 117)
 
 ## Stories
