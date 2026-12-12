@@ -50,6 +50,10 @@ EXTRA_WORDS = {
     "spelt": "spelled", "dreamt": "dreamed", "leapt": "leaped",
     "notarise": "notarize", "notarised": "notarized", "notarises": "notarizes", "notarising": "notarizing",
     "notarisation": "notarization", "notarisations": "notarizations",
+    "recolour": "recolor", "recolours": "recolors", "recoloured": "recolored", "recolouring": "recoloring",
+    "quantise": "quantize", "quantised": "quantized", "quantises": "quantizes", "quantising": "quantizing",
+    "quantisation": "quantization", "quantisations": "quantizations",
+    "categorisation": "categorization", "categorisations": "categorizations",
 }
 # What a word is, for codespell and for EXTRA_WORDS, so an identifier is one word to both. Codespell's
 # default also counts an apostrophe as part of a word, so it misses 'colour' in a single-quoted string.
@@ -311,8 +315,10 @@ def line_findings(text, skip_words):
         form = EXTRA_WORDS.get(m.group(0).lower())
         if form and m.group(0).lower() not in skip_words:
             out.append('"%s": write "%s"' % (m.group(0), with_case_of(m.group(0), form)))
+    # An exception for `en-GB` covers `en_GB` too, and the reverse.
+    locale_skips = {w.replace("_", "-") for w in skip_words}
     for m in LOCALE.finditer(text):
-        if m.group(0).lower() not in skip_words:
+        if m.group(0).lower().replace("_", "-") not in locale_skips:
             out.append('"%s": a locale literal changes dates and numbers in the product; write "en-US" '
                        '(with hour12: false where it was only a way to get 24-hour time)' % m.group(0))
     if PRAGMA in text:

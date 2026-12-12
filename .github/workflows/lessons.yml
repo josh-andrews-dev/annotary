@@ -1,5 +1,5 @@
 # Rendered from the repo-standard template; never edited in this repo. The job name `lessons` is a
-# required status check in the repo's ruleset: a pull request merges only once its body has a
+# status check the repo's ruleset can require; it passes only once the pull request body has a
 # `## Lessons` section with some text under it (what the change taught that the repo
 # should keep, or `None`). It reads
 # only the event's body, so it needs no checkout; editing the body re-runs it. It runs
