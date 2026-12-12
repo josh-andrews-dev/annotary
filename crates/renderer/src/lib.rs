@@ -85,8 +85,9 @@ pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// Whether HTML rendered by `recorded` (a Version's `renderer` field) is still current, i.e.
-/// at least [`MIN_RENDERER_VERSION`]. `None`/garbage ⇒ not current (the server re-renders).
+/// Whether HTML rendered by `recorded` (a Version's `renderer` field) still counts as current for
+/// housekeeping, i.e. at least [`MIN_RENDERER_VERSION`]. `None`/garbage ⇒ not current. The read
+/// path does not use it (`server/render.rs::ensure_html`).
 pub fn is_current(recorded: Option<&str>) -> bool {
     match (recorded.and_then(parse_version), parse_version(MIN_RENDERER_VERSION)) {
         (Some(r), Some(m)) => r >= m,
