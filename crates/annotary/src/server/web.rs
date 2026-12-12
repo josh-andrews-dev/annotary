@@ -33,17 +33,36 @@ use super::auth::{Auth, Presented, SESSION_COOKIE, presented, resolve};
 use super::error::ApiError;
 use super::ui::esc;
 
-/// `Set-Cookie` value for a fresh session (HttpOnly, SameSite=Lax, one year; no `Secure` — the
-/// server is plain http on loopback).
-pub fn session_cookie_header(plain: &str) -> HeaderValue {
-    let max_age = SESSION_TTL_DAYS * 24 * 3600;
-    HeaderValue::from_str(&format!("{SESSION_COOKIE}={plain}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"))
-        .expect("cookie header")
+/// Should the session cookie carry `Secure`? Yes when the browser reached the server over https:
+/// a proxy says so in `X-Forwarded-Proto`, or, with no such header, the server's URL is https and
+/// the request does not name it by a loopback name (plain-http loopback keeps a cookie it can use).
+pub fn cookie_secure(headers: &HeaderMap, server_url: &str) -> bool {
+    let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
+    if let Some(proto) = value("x-forwarded-proto") {
+        return proto.split(',').next().is_some_and(|p| p.trim() == "https");
+    }
+    let loopback_host = value("host").is_some_and(|h| super::login_guard::is_own_name(&h, ""));
+    !loopback_host && server_url.trim().to_ascii_lowercase().starts_with("https://")
 }
 
-/// `Set-Cookie` value that clears the session cookie.
-pub fn clear_cookie_header() -> HeaderValue {
-    HeaderValue::from_static("cd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+/// `Set-Cookie` value for a fresh session (HttpOnly, SameSite=Lax, one year; `Secure` per
+/// [`cookie_secure`]).
+pub fn session_cookie_header(plain: &str, secure: bool) -> HeaderValue {
+    let max_age = SESSION_TTL_DAYS * 24 * 3600;
+    let secure = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{SESSION_COOKIE}={plain}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+    ))
+    .expect("cookie header")
+}
+
+/// `Set-Cookie` value that clears the session cookie (with the same `Secure` as it was set).
+pub fn clear_cookie_header(secure: bool) -> HeaderValue {
+    if secure {
+        HeaderValue::from_static("cd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure")
+    } else {
+        HeaderValue::from_static("cd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+    }
 }
 
 /// A browser on this machine: a loopback peer, not a request a local proxy forwarded (CMD-17),
@@ -82,14 +101,14 @@ fn login_redirect(uri: &Uri) -> Response {
 
 /// Sign a loopback browser in as the founding owner (no password set): open a session and
 /// return the `Auth` plus the cookie to set.
-fn loopback_sign_in(st: &AppState) -> Result<(Auth, HeaderValue), ApiError> {
+fn loopback_sign_in(st: &AppState, headers: &HeaderMap) -> Result<(Auth, HeaderValue), ApiError> {
     let owner = st.store.founding_owner()?.ok_or_else(|| ApiError::internal("no owner"))?;
     let session = st.store.open_session(&owner.id, "loopback")?;
     let auth = st
         .store
         .authenticate_session(&session.plain)?
         .ok_or_else(|| ApiError::internal("fresh session does not authenticate"))?;
-    Ok((Auth(auth), session_cookie_header(&session.plain)))
+    Ok((Auth(auth), session_cookie_header(&session.plain, cookie_secure(headers, &st.url))))
 }
 
 /// Middleware for web pages: see the module docs.
@@ -105,7 +124,7 @@ pub async fn require_web_auth(State(st): State<AppState>, mut req: Request, next
                 Err(e) => return ApiError::from(e).into_response(),
             };
             if !password_set && is_loopback(&st, &req) {
-                let (auth, cookie) = match loopback_sign_in(&st) {
+                let (auth, cookie) = match loopback_sign_in(&st, req.headers()) {
                     Ok(x) => x,
                     Err(e) => return e.into_response(),
                 };
@@ -127,7 +146,8 @@ pub async fn require_web_auth(State(st): State<AppState>, mut req: Request, next
                 e.into_response()
             };
             if matches!(presented(req.headers()), Presented::Cookie(_)) {
-                resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header());
+                resp.headers_mut()
+                    .append(header::SET_COOKIE, clear_cookie_header(cookie_secure(req.headers(), &st.url)));
             }
             resp
         }
@@ -190,13 +210,13 @@ pub async fn login_page(
     }
     let clear = |mut resp: Response| {
         if stale_cookie {
-            resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header());
+            resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header(cookie_secure(&headers, &st.url)));
         }
         resp
     };
     if !st.store.password_set()? {
         if super::login_guard::is_loopback(super::login_guard::client_ip(addr.ip(), &headers, &st.url)) {
-            let (_, cookie) = loopback_sign_in(&st)?;
+            let (_, cookie) = loopback_sign_in(&st, &headers)?;
             let mut resp = Redirect::to(&next).into_response();
             resp.headers_mut().append(header::SET_COOKIE, cookie);
             return Ok(resp);
@@ -276,7 +296,8 @@ pub async fn login_post(
             let session = st.store.open_session(&m.id, "login")?;
             tracing::info!("browser session opened for @{}", m.handle);
             let mut resp = Redirect::to(&next).into_response();
-            resp.headers_mut().append(header::SET_COOKIE, session_cookie_header(&session.plain));
+            resp.headers_mut()
+                .append(header::SET_COOKIE, session_cookie_header(&session.plain, cookie_secure(&headers, &st.url)));
             Ok(resp)
         }
         Err(annotary_store::StoreError::WrongPassword) => {
@@ -292,12 +313,17 @@ pub async fn login_post(
 /// when no password is set — where loopback trust signs it in again).
 /// The body (a form's, or a client's JSON) is read before answering: a redirect sent with the
 /// body still unread can close the connection under a client that follows it on the same one.
-pub async fn logout(State(st): State<AppState>, auth: Auth, _body: axum::body::Bytes) -> Result<Response, ApiError> {
+pub async fn logout(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    auth: Auth,
+    _body: axum::body::Bytes,
+) -> Result<Response, ApiError> {
     if let annotary_store::AuthVia::Session { id } = &auth.0.via {
         st.store.end_session(id)?;
     }
     let target = if st.store.password_set()? { "/login" } else { "/" };
     let mut resp = Redirect::to(target).into_response();
-    resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header());
+    resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header(cookie_secure(&headers, &st.url)));
     Ok(resp)
 }

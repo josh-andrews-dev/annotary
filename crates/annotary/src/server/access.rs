@@ -354,7 +354,7 @@ pub async fn login(
 
 /// `POST /api/v1/logout`: a bearer caller revokes the Token it came with; a cookie caller ends
 /// its session (and the cookie is cleared).
-pub async fn logout(State(st): State<AppState>, auth: Auth) -> Result<Response, ApiError> {
+pub async fn logout(State(st): State<AppState>, headers: HeaderMap, auth: Auth) -> Result<Response, ApiError> {
     match &auth.0.via {
         AuthVia::Token { id } => {
             st.store.revoke_token(&auth.0.member_id, id)?;
@@ -364,7 +364,10 @@ pub async fn logout(State(st): State<AppState>, auth: Auth) -> Result<Response, 
         AuthVia::Session { id } => {
             st.store.end_session(id)?;
             let mut resp = Json(json!({ "handle": auth.0.handle, "ended": "session" })).into_response();
-            resp.headers_mut().append(header::SET_COOKIE, super::web::clear_cookie_header());
+            resp.headers_mut().append(
+                header::SET_COOKIE,
+                super::web::clear_cookie_header(super::web::cookie_secure(&headers, &st.url)),
+            );
             Ok(resp)
         }
     }

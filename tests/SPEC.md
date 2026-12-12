@@ -735,6 +735,11 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S56-05 — JSON the server embeds in a page escapes every `<`, so a quoted span holding `<!--<script>` leaves the page's own scripts loading (story 117)
 - S56-06 — `config.toml` is created owner-readable only (0600) before any Token is written into it, and a data dir the CLI creates is 0700 (story 27)
 
+## The session cookie is Secure over https
+
+- S58-01 — the `cd_session` cookie carries `Secure` when the browser reached the server over https: a local proxy's `X-Forwarded-Proto: https`, or, with no such header, an https server URL; the cookie that clears it on logout carries it too (story 24)
+- S58-02 — a browser on plain-http loopback gets a cookie without `Secure`, whatever the server's URL, and so does a request a proxy marks `X-Forwarded-Proto: http` (story 24)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -764,7 +769,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 21 — `token mint|list|revoke`, `last_used_at`, name/expiry → S01-08, S06-07, S06-08, S12-02
 - 22 — Tokens shown once, hashed, no expiry by default → S01-09, S06-07
 - 23 — optional local password (argon2id) → S06-09, S12-03, S19-01, S19-02, S23-02, S30-01, S30-02, S30-03
-- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03
+- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03, S58-01, S58-02
 - 25 — CLI always needs a credential; `login` refuses without a password → S06-11, S06-12
 - 26 — `login` saves a profile (no default profile since 2026-10-21) → S06-12, S06-13
 - 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08, S56-06
