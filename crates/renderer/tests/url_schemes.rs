@@ -149,7 +149,7 @@ fn ordinary_links_still_work() {
 #[test]
 fn renders_from_before_the_fix_are_not_current() {
     // Stored HTML from 1.1.0 can hold such a link, so the server renders it again on read.
-    assert_eq!(RENDERER_VERSION, "1.1.1");
+    assert_eq!(RENDERER_VERSION, "1.2.1");
     assert_eq!(MIN_RENDERER_VERSION, "1.1.1");
     assert!(!is_current(Some("1.1.0")));
 }

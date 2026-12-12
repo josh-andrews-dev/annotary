@@ -276,7 +276,8 @@ TEST_SOURCE = (":(glob)**/tests/**", ":(glob)**/test/**", ":(glob)**/e2e/**", ":
 READS_FILE = re.compile(r"include_str!|include_bytes!|read_to_string|read_dir|fs::read|read_text|open\(|"
                         r"Path\(|PathBuf|join\(|contentsOf|readFile|fixture", re.I)
 LINK_TITLE = r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?"
-INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))" + LINK_TITLE + r"\s*\)")
+# A bare target may hold balanced parentheses, as CommonMark allows: [x](docs/a_(b).md).
+INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))" + LINK_TITLE + r"\s*\)")
 REF_LINK = re.compile(r"^\s*\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))")
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
 EXTERNAL = re.compile(r"^[a-z][a-z0-9+.-]*:", re.I)  # http:, mailto:, t3-thread:, conversation: …
@@ -373,11 +374,29 @@ def test_inputs(root, docs):
 
 
 def prose_lines(text):
-    """(line number, line) outside fenced code blocks and HTML comments."""
+    """(line number, line) outside fenced and indented code blocks and HTML comments. An indented
+    block starts after a blank line that follows no list item, since a list's own lines are indented."""
     fence = None
     in_comment = False
+    blank, in_list, in_code = True, False, False
     for n, line in enumerate(text.split("\n"), 1):
         stripped = line.lstrip()
+        if not fence and not in_comment:
+            if not stripped:
+                blank = True
+                yield n, ""  # a blank line still ends a block for the callers
+                continue
+            indented = line.expandtabs(4).startswith("    ")
+            if indented and (in_code or (blank and not in_list)):
+                in_code, blank = True, False
+                continue
+            in_code = False
+            if re.match(r" {0,3}(?:[-*+]|\d+[.)])\s", line):
+                in_list = True
+            elif not line.startswith((" ", "\t")):
+                in_list = False
+            # A heading ends its block, so an indented line right after one is code.
+            blank = bool(re.match(r" {0,3}#{1,6}(\s|$)", line))
         if in_comment:
             if "-->" not in line:
                 continue
@@ -604,7 +623,8 @@ REPO_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"
 
 
 def latest_tag(url):
-    """(the highest vX.Y.Z tag at `url` or None, why the lookup failed or None)."""
+    """(the highest vX.Y.Z tag at `url` or None, why the lookup failed or None, and whether git
+    itself refused the lookup: only that can be the runner's credentials)."""
     env = {k: v for k, v in os.environ.items() if k not in REPO_VARIABLES}
     env["GIT_TERMINAL_PROMPT"] = "0"
     why = None
@@ -620,11 +640,12 @@ def latest_tag(url):
                                     errors="replace", timeout=LOOKUP_SECONDS, cwd=tempfile.gettempdir(),
                                     stdin=subprocess.DEVNULL, env=env)
         except subprocess.TimeoutExpired:
-            why = "`git ls-remote %s` timed out after %d s" % (url, LOOKUP_SECONDS)
+            why, refused = "`git ls-remote %s` timed out after %d s" % (url, LOOKUP_SECONDS), False
             continue
         except OSError as e:
-            return None, "`git ls-remote %s` failed: %s" % (url, e)
-        if result.returncode != 0:
+            return None, "`git ls-remote %s` failed: %s" % (url, e), False
+        refused = result.returncode != 0
+        if refused:
             lines = result.stderr.strip().splitlines()
             fatal = [l for l in lines if l.startswith("fatal:")]
             why = "`git ls-remote %s` failed: %s" % (
@@ -632,11 +653,11 @@ def latest_tag(url):
             continue
         break
     else:
-        return None, why + (" (%d tries)" % tries if tries > 1 else "")
+        return None, why + (" (%d tries)" % tries if tries > 1 else ""), refused
     tags = [t for t in (l.rsplit("refs/tags/", 1)[-1] for l in result.stdout.splitlines()) if version(t)]
     if not tags:
-        return None, "%s has no vX.Y.Z tag" % url
-    return max(tags, key=version), None
+        return None, "%s has no vX.Y.Z tag" % url, False
+    return max(tags, key=version), None, False
 
 
 def check_standard_version(root, paths, problems):
@@ -650,16 +671,16 @@ def check_standard_version(root, paths, problems):
     recorded = found.get("_commit", "")
     if "REPO_STANDARD_LATEST" in os.environ:
         # Tests and offline runs; the eval worlds set it to the commit they rendered from.
-        latest, why = os.environ["REPO_STANDARD_LATEST"], None
+        latest, why, refused = os.environ["REPO_STANDARD_LATEST"], None, False
         if latest == recorded:
             return
         if not version(latest):
             problems.append(".agents/standard.yml: REPO_STANDARD_LATEST is %r, not a vX.Y.Z tag" % latest)
             return
     elif not found.get("_src_path"):
-        latest, why = None, "it records no _src_path"
+        latest, why, refused = None, "it records no _src_path", False
     else:
-        latest, why = latest_tag(source_url(found["_src_path"], root))
+        latest, why, refused = latest_tag(source_url(found["_src_path"], root))
     if why:
         if is_public(root) and why.startswith("`git ls-remote") and version(recorded) and \
                 REMOTE_SOURCE.match(found["_src_path"]):
@@ -670,7 +691,7 @@ def check_standard_version(root, paths, problems):
                   "is private, so only a clone that can read it checks the version" % why, file=sys.stderr)
             return
         if os.environ.get("CI"):
-            hint = "; " + CI_CREDENTIAL if why.startswith("`git ls-remote") else ""
+            hint = "; " + CI_CREDENTIAL if refused else ""
             problems.append(".agents/standard.yml: the standard version was not checked (%s); in CI this check "
                             "never passes unchecked%s" % (why, hint))
         else:
