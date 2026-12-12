@@ -730,6 +730,11 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 
 - S59-01 — `--bundle-externals` looks each host up once per hop and connects only to the addresses it checked (no second lookup, no proxy), and a redirect's host is looked up and checked again before it is requested (story 184)
 
+## A blob a push still needs is never swept from under it
+
+- S62-01 — uploading a blob the store already has (`put_blob`, `put_blob_expecting`) or reporting it present in `blobs/check` (`lacking_blobs`) restarts its grace period, so the sweep keeps it for a push whose commit is on its way; left alone past the grace period, it goes (story 67)
+- S62-03 — a commit checks that every blob it names is stored inside its own transaction, under the guard the sweep and purge take, and refuses with `blob_missing` when one is gone (story 67)
+
 ## Pushed content never runs as the app, and local trust is narrowed
 
 - S56-01 — the server serves only HTML it rendered itself: a Version's stored `html_hash` reaches the Document page, the Version page, Compare and `GET /api/v1/docs/{id}/versions/{n}/html` only when it is byte for byte the server's own render of that Version; any other stored HTML (a different blob, or a `renderer` older or newer than the server's) is replaced by the server's render on first read, with no step for an existing store (story 142)
@@ -835,7 +840,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13, S56-04, S63-01
 - 65 — `pull` stdout line + stderr summary → S02-14, S03-13
 - 66 — `delete` soft, `restore` → S02-17
-- 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10
+- 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10, S62-01, S62-03
 - 68 — `versions DOC` → S02-19
 - 69 — no diff view in Phase 1 → S10-06
 - 70 — `list [NAME]` columns, activity sort, limit 50 → S02-20, S05-10, S10-08
