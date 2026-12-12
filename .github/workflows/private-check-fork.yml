@@ -2,6 +2,8 @@
 # no secrets on `pull_request`, so this workflow holds the secret instead. It must never check out
 # or run anything from the pull request: it checks out the base branch, and the script reads the
 # diff and text through the GitHub API as data.
+# GitHub runs pull_request_target in a public repo only under an Actions policy that allows it,
+# or ends the run in startup_failure: `make actions-policy` creates it.
 name: private-check-fork
 
 on:

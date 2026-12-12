@@ -26,8 +26,8 @@ Monitoring changes: <!-- does this change how a running server behaves or is wat
 
 ## Copy
 
-<!-- How the user-facing text this change adds or changes was written (the copy pass's record), or "None: <why>" when it changes none. The required `copy` check fails until this section has text, and on "None" when the change adds lines to a product-text path. -->
+<!-- How the user-facing text this change adds or changes was written (the copy pass's record), or "None: <why>" when it changes none. The `copy` check fails until this section is filled in, or if it says "None" when the change adds lines to a product-text path. -->
 
 ## Lessons
 
-<!-- What this change taught that the repo should keep, or "None". The required `lessons` check fails until this section has text. -->
+<!-- What this change taught that the repo should keep, or "None". The `lessons` check fails until this section is filled in. -->
