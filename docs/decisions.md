@@ -659,3 +659,19 @@ emits, including targets that resolve as written; rejected stripping those chara
 output because the check, not a rewrite, is what keeps the scheme honest. Chose to raise
 `MIN_RENDERER_VERSION` to 1.1.1 with `RENDERER_VERSION` so stored HTML from 1.1.0 renders again on
 read; rejected leaving old renders as they are because they can hold the links this fix refuses.
+
+## 2026-12-12: pushed content never runs as the app, and loopback trust checks the Host
+
+Chose to verify a Version's stored HTML when it is served (render once per Version per process,
+serve the stored blob only when it is byte for byte the server's render, else store the server's
+render); rejected trusting `html_hash` at push time and re-rendering every stored Version once
+after the upgrade, because an existing store would then need a manual step and a commit-time
+check alone leaves earlier Versions served unchecked. A `renderer` other than the server's is no
+longer kept as is: a newer client's render is replaced, so renders follow the server's crate.
+Chose to serve `/a/{hash}` with a sandboxing CSP, a download for types the CLI never records,
+and no HTML site files; rejected keeping SVG as the only case, since any type a manifest names
+was served as itself. Chose to require one of the server's own names in `Host` (and `Origin`)
+for loopback trust; rejected answering 421 to every unknown `Host`, because a server reached over
+`--allow-remote` by a LAN name or address that is not its `--url` would stop answering. Chose
+`pull --assets --assets-root DIR` to allow honest `../` refs; rejected writing them by default,
+because the refs come from whoever pushed.
