@@ -26,6 +26,10 @@ RULE = "public text names nothing of the owner's private setup"
 POINTER = ("Run `make private-check` locally to see the exact words and every similar spot in this "
            "repo's files, history and GitHub text.")
 REDACTED = "[redacted]"
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+OUTSIDE_TEXT = "private-check: skipped for text from outside contributors. A maintainer reviews it separately."
+OUTSIDE_FINDING = ("private-check: failed. A maintainer must review this pull request before it can merge. "
+                   "Details are not shown for outside contributors.")
 COMMIT_FILE_CAP = 3000  # GitHub lists no more files than this for one commit, and gives no total.
 
 # Each category's public-safe reason and fix. The terms themselves live only in the private list.
@@ -319,6 +323,24 @@ def scan_review_comment(event, scanner):
                  event["comment"].get("body"))
 
 
+def scan_review(event, scanner):
+    scanner.text("PR #%d review %d" % (event["pull_request"]["number"], event["review"]["id"]),
+                 event["review"].get("body"))
+
+
+def scan_discussion(event, scanner):
+    discussion = event["discussion"]
+    scanner.text("discussion #%d title" % discussion["number"], discussion.get("title"))
+    scanner.text("discussion #%d body" % discussion["number"], discussion.get("body"))
+
+
+def scan_discussion_comment(event, scanner):
+    # A reply has a parent_id; the local scan labels it the same way, so one exception covers both.
+    kind = "reply" if event["comment"].get("parent_id") else "comment"
+    scanner.text("discussion #%d %s %d" % (event["discussion"]["number"], kind, event["comment"]["id"]),
+                 event["comment"].get("body"))
+
+
 def scan_release(event, scanner):
     release = event["release"]
     tag = release.get("tag_name") or str(release.get("id"))
@@ -327,30 +349,55 @@ def scan_release(event, scanner):
     scanner.text("release %s body" % tag, release.get("body"))
 
 
+# Where each event carries its author's association; push and release are always the owner's.
+TRUST_HOLDERS = {"pull_request": "pull_request", "pull_request_target": "pull_request", "issues": "issue",
+                 "issue_comment": "comment", "pull_request_review_comment": "comment",
+                 "pull_request_review": "review", "discussion": "discussion", "discussion_comment": "comment"}
+
+
+def trusted(name, event):
+    """Whether the event's text comes from the owner or someone the owner let in. For anyone else
+    the place of a finding is the guessed word itself, so it must never reach a public log."""
+    if name in ("push", "release"):
+        return True
+    holder = TRUST_HOLDERS.get(name)
+    return bool(holder) and (event.get(holder) or {}).get("author_association") in TRUSTED
+
+
+# Every event the two workflows trigger on has a scan here; a test reads both lists.
+SCANS = {"pull_request": lambda gh, repo, event, scanner: scan_pull_request(gh, repo, event, scanner),
+         "pull_request_target": lambda gh, repo, event, scanner: scan_pull_request(gh, repo, event, scanner),
+         "push": lambda gh, repo, event, scanner: scan_push(gh, repo, event, scanner),
+         "issues": lambda gh, repo, event, scanner: scan_issue(event, scanner),
+         "issue_comment": lambda gh, repo, event, scanner: scan_issue_comment(event, scanner),
+         "pull_request_review_comment": lambda gh, repo, event, scanner: scan_review_comment(event, scanner),
+         "pull_request_review": lambda gh, repo, event, scanner: scan_review(event, scanner),
+         "discussion": lambda gh, repo, event, scanner: scan_discussion(event, scanner),
+         "discussion_comment": lambda gh, repo, event, scanner: scan_discussion_comment(event, scanner),
+         "release": lambda gh, repo, event, scanner: scan_release(event, scanner)}
+# Text that gates no merge: an outsider's is not scanned in CI (see run_ci).
+GATES_NOTHING = ("issues", "issue_comment", "pull_request_review_comment", "pull_request_review", "discussion",
+                 "discussion_comment")
+
+
 def run_ci():
+    name, repo = os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REPOSITORY"]
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+        event = json.load(f)
+    insider = trusted(name, event)
+    if not insider and name in GATES_NOTHING:
+        # Its result would answer "is this guess on the list"; these events gate no merge.
+        print(OUTSIDE_TEXT)
+        return 0
     raw = os.environ.get("PRIVATE_TERMS", "")
     if not raw.strip():
         raise CannotRun(MISSING_SECRET)
     scanner = Scanner(load_terms(raw), load_exceptions())
-    name, repo = os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REPOSITORY"]
-    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-        event = json.load(f)
     gh = GitHub(os.environ.get("GITHUB_TOKEN", ""))
-    if name in ("pull_request", "pull_request_target"):
-        scan_pull_request(gh, repo, event, scanner)
-    elif name == "push":
-        scan_push(gh, repo, event, scanner)
-    elif name == "issues":
-        scan_issue(event, scanner)
-    elif name == "issue_comment":
-        scan_issue_comment(event, scanner)
-    elif name == "pull_request_review_comment":
-        scan_review_comment(event, scanner)
-    elif name == "release":
-        scan_release(event, scanner)
-    else:
+    if name not in SCANS:
         raise CannotRun("no scan is written for the event " + name)
-    return report_ci(scanner)
+    SCANS[name](gh, repo, event, scanner)
+    return report_ci(scanner) if insider else report_outsider(scanner)
 
 
 def write_summary(text):
@@ -383,6 +430,19 @@ def report_ci(scanner):
     write_summary(text)
     for where, category in places[:10]:
         annotate("%s: %s" % (where, category))
+    return 1
+
+
+def report_outsider(scanner):
+    """An outside contributor's pull request: one fixed line, never a place, category or count.
+    It still answers one bit per push (some guess matched or none did); hiding that needs a
+    private place for the result."""
+    if not scanner.findings:
+        print("private-check: clean.")
+        return 0
+    print(OUTSIDE_FINDING)
+    write_summary(OUTSIDE_FINDING)
+    annotate(OUTSIDE_FINDING)
     return 1
 
 
@@ -497,6 +557,15 @@ def scan_github_text(gh, repo, scanner):
                 scan_text_node(gh, scanner, "%s review %d" % (prefix, review["databaseId"]), review)
                 for comment in on_node(gh, review["id"], "PullRequestReview", "comments", COMMENT_FIELDS):
                     scan_text_node(gh, scanner, "%s review comment %d" % (prefix, comment["databaseId"]), comment)
+    # A repo with Discussions off has none, and the connection is empty.
+    for item in on_repo(gh, repo, "discussions", "number title " + TEXT_FIELDS):
+        prefix = "discussion #%d" % item["number"]
+        scanner.text(prefix + " title", item["title"], url=item["url"])
+        scan_text_node(gh, scanner, prefix + " body", item)
+        for comment in on_node(gh, item["id"], "Discussion", "comments", COMMENT_FIELDS):
+            scan_text_node(gh, scanner, "%s comment %d" % (prefix, comment["databaseId"]), comment)
+            for reply in on_node(gh, comment["id"], "DiscussionComment", "replies", COMMENT_FIELDS):
+                scan_text_node(gh, scanner, "%s reply %d" % (prefix, reply["databaseId"]), reply)
     for release in on_repo(gh, repo, "releases", "name tagName description url"):
         tag = release["tagName"]
         scanner.line("release %s tag" % tag, tag, url=release["url"])

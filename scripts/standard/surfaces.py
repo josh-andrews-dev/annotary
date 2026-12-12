@@ -53,7 +53,7 @@ MANIFESTS = {"package.json", "pyproject.toml", "setup.py", "Cargo.toml", "Packag
 CLIENT_NAME = re.compile(r"(?:^|[-_.])(?:client|sdk)s?(?:$|[-_.])", re.I)
 NOT_SHIPPED = {"node_modules", "vendor", "third_party", "test", "tests", "fixtures", "examples", "example", "docs"}
 DEPLOY_WORKFLOW = re.compile(r"^\.github/workflows/[^/]*(?:deploy|release|publish|testflight)[^/]*\.ya?ml$", re.I)
-TAG_PREFIX_LINE = re.compile(r"^\s*[A-Z][A-Z0-9_]*TAG_PREFIX\s*(?::=|\?=|=)\s*(\S+)\s*(?:#.*)?$")
+TAG_PREFIX_LINE = re.compile(r"^\s*(?:(?:override|export)\s+)*[A-Z][A-Z0-9_]*TAG_PREFIX\s*(?::=|\?=|=)\s*(\S+)\s*(?:#.*)?$")
 TAG = re.compile(r"^([a-z][a-z0-9-]*-v)\d+\.\d+\.\d+")
 SIGN_SYNTAX = re.compile(r"^(?:[\w.-]+/)+$|^[a-z][a-z0-9-]*-v\*$|^\.github/workflows/[\w.-]+\.ya?ml$")
 # A name the pull request line can carry: no colon, no Markdown emphasis.
@@ -326,18 +326,35 @@ def html_uncomment(line, comment):
     return out, comment
 
 
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def fence_opens(line):
+    """The fence a line opens, or None. A backtick fence's info string holds no backtick, so a
+    line starting with an inline code span opens nothing (CommonMark, as the lessons check reads it)."""
+    f = FENCE.match(line)
+    if not f or (f.group(1)[0] == "`" and "`" in f.group(2)):
+        return None
+    return f.group(1)
+
+
+def fence_closes(line, fence):
+    """Whether a line closes `fence`: the same character, at least as long, and nothing after it."""
+    f = FENCE.match(line)
+    return bool(f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not f.group(2).strip())
+
+
 def section(body):
     """The prose lines of the body's `## Surfaces` section: HTML comments (the template's hints)
     and fenced code are not text, and a heading inside either is not one."""
     lines, inside, fence, comment = [], False, None, False
     for line in body.replace("\r", "").split("\n"):
-        f = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if fence:
-            if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence):
+            if fence_closes(line, fence):
                 fence = None
             continue
-        if f and not comment:
-            fence = f.group(1)
+        if not comment and fence_opens(line):
+            fence = fence_opens(line)
             continue
         line, comment = html_uncomment(line, comment)
         h = re.match(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$", line)
