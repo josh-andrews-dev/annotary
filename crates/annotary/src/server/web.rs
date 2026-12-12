@@ -34,15 +34,27 @@ use super::error::ApiError;
 use super::ui::esc;
 
 /// Should the session cookie carry `Secure`? Yes when the browser reached the server over https:
-/// a proxy says so in `X-Forwarded-Proto`, or, with no such header, the server's URL is https and
-/// the request does not name it by a loopback name (plain-http loopback keeps a cookie it can use).
-pub fn cookie_secure(headers: &HeaderMap, server_url: &str) -> bool {
+/// a proxy says so (`X-Forwarded-Proto`, or `proto=` in `Forwarded`); with neither, when the
+/// server's URL or its public URL is https, unless a browser on this machine reached it directly
+/// by a loopback name (plain-http loopback keeps a cookie it can use).
+pub fn cookie_secure(st: &AppState, headers: &HeaderMap) -> bool {
     let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
     if let Some(proto) = value("x-forwarded-proto") {
         return proto.split(',').next().is_some_and(|p| p.trim() == "https");
     }
-    let loopback_host = value("host").is_some_and(|h| super::login_guard::is_own_name(&h, ""));
-    !loopback_host && server_url.trim().to_ascii_lowercase().starts_with("https://")
+    let forwarded_proto = value("forwarded").and_then(|f| {
+        let first = f.split(',').next().unwrap_or("").to_string();
+        first.split(';').find_map(|p| p.trim().strip_prefix("proto=").map(|v| v.trim_matches('"').to_string()))
+    });
+    if let Some(proto) = forwarded_proto {
+        return proto == "https";
+    }
+    let via_proxy = super::login_guard::FORWARDED_HEADERS.iter().any(|h| headers.contains_key(*h));
+    if !via_proxy && value("host").is_some_and(|h| super::login_guard::is_own_name(&h, "")) {
+        return false;
+    }
+    let https = |u: &str| u.trim().to_ascii_lowercase().starts_with("https://");
+    https(&st.url) || st.store.public_url().ok().flatten().is_some_and(|u| https(&u))
 }
 
 /// `Set-Cookie` value for a fresh session (HttpOnly, SameSite=Lax, one year; `Secure` per
@@ -108,7 +120,7 @@ fn loopback_sign_in(st: &AppState, headers: &HeaderMap) -> Result<(Auth, HeaderV
         .store
         .authenticate_session(&session.plain)?
         .ok_or_else(|| ApiError::internal("fresh session does not authenticate"))?;
-    Ok((Auth(auth), session_cookie_header(&session.plain, cookie_secure(headers, &st.url))))
+    Ok((Auth(auth), session_cookie_header(&session.plain, cookie_secure(st, headers))))
 }
 
 /// Middleware for web pages: see the module docs.
@@ -146,8 +158,7 @@ pub async fn require_web_auth(State(st): State<AppState>, mut req: Request, next
                 e.into_response()
             };
             if matches!(presented(req.headers()), Presented::Cookie(_)) {
-                resp.headers_mut()
-                    .append(header::SET_COOKIE, clear_cookie_header(cookie_secure(req.headers(), &st.url)));
+                resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header(cookie_secure(&st, req.headers())));
             }
             resp
         }
@@ -210,7 +221,7 @@ pub async fn login_page(
     }
     let clear = |mut resp: Response| {
         if stale_cookie {
-            resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header(cookie_secure(&headers, &st.url)));
+            resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header(cookie_secure(&st, &headers)));
         }
         resp
     };
@@ -297,7 +308,7 @@ pub async fn login_post(
             tracing::info!("browser session opened for @{}", m.handle);
             let mut resp = Redirect::to(&next).into_response();
             resp.headers_mut()
-                .append(header::SET_COOKIE, session_cookie_header(&session.plain, cookie_secure(&headers, &st.url)));
+                .append(header::SET_COOKIE, session_cookie_header(&session.plain, cookie_secure(&st, &headers)));
             Ok(resp)
         }
         Err(annotary_store::StoreError::WrongPassword) => {
@@ -324,6 +335,6 @@ pub async fn logout(
     }
     let target = if st.store.password_set()? { "/login" } else { "/" };
     let mut resp = Redirect::to(target).into_response();
-    resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header(cookie_secure(&headers, &st.url)));
+    resp.headers_mut().append(header::SET_COOKIE, clear_cookie_header(cookie_secure(&st, &headers)));
     Ok(resp)
 }

@@ -364,10 +364,8 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap, auth: Auth) 
         AuthVia::Session { id } => {
             st.store.end_session(id)?;
             let mut resp = Json(json!({ "handle": auth.0.handle, "ended": "session" })).into_response();
-            resp.headers_mut().append(
-                header::SET_COOKIE,
-                super::web::clear_cookie_header(super::web::cookie_secure(&headers, &st.url)),
-            );
+            resp.headers_mut()
+                .append(header::SET_COOKIE, super::web::clear_cookie_header(super::web::cookie_secure(&st, &headers)));
             Ok(resp)
         }
     }

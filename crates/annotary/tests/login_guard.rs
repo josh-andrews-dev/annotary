@@ -433,6 +433,28 @@ fn the_session_cookie_is_secure_when_the_browser_came_over_https() {
     assert!(is_secure(&session_cookie(&r)), "{:?}", r.headers);
 }
 
+// spec: S58-01
+#[test]
+fn a_proxy_in_front_of_a_server_with_an_https_public_url_gets_a_secure_cookie() {
+    let ts = TestServer::start();
+    // What `serve --url https://…` behind a TLS proxy looks like: `st.url` is the http listener,
+    // the https name is the public URL, and the proxy passes `Host: 127.0.0.1:port` upstream.
+    ts.store.set_public_url(None, Some("https://annotary.example.com")).unwrap();
+    let app = app_at(&ts, "http://127.0.0.1:7777", Some("pw-12345678"));
+    let headers = [FORM, ("accept", "text/html"), ("x-forwarded-for", "192.0.2.9"), ("host", "127.0.0.1:7777")];
+    let r = call(&app, "127.0.0.1:50000", "POST", "/login", &headers, "password=pw-12345678&next=%2F");
+    assert!(is_secure(&session_cookie(&r)), "{:?}", r.headers);
+    // `Forwarded: proto=` speaks as `X-Forwarded-Proto` does.
+    let app = app_at(&ts, "http://127.0.0.1:7777", Some("pw-12345678"));
+    let headers = [FORM, ("accept", "text/html"), ("forwarded", "for=192.0.2.9;proto=http"), PROXY_HOST];
+    let r = call(&app, "127.0.0.1:50000", "POST", "/login", &headers, "password=pw-12345678&next=%2F");
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+    // A browser on this machine, straight to the listener, still gets a cookie it can use.
+    let app = app_at(&ts, "http://127.0.0.1:7777", None);
+    let r = get_from(&app, "127.0.0.1:50000", "/", &[("accept", "text/html"), ("host", "127.0.0.1:7777")]);
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+}
+
 // spec: S58-02
 #[test]
 fn plain_http_loopback_keeps_a_cookie_without_secure() {
