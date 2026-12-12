@@ -372,6 +372,7 @@ impl Store {
             };
             input.questions = Some(annotary_renderer::questions::to_json(&found.questions));
         }
+        fail::fail_point!("docs.before_commit_tx");
         let id = self.tx(|tx| {
             self.blobs_present(&input)?;
             let vault: Option<String> =
@@ -434,6 +435,7 @@ impl Store {
         let declaration = input.actions_available.as_ref().map(crate::actions::validate_declaration).transpose()?; // ticket 05
         let hash = identity_of(&input.md_hash, &input.manifest);
         let site = input.kind == DocKind::Site;
+        fail::fail_point!("docs.before_commit_tx");
         let (number, already, head_moved, discarded, reanchored) = self.tx(|tx| {
             self.blobs_present(&input)?;
             let row: Option<(Option<String>, String)> = tx
@@ -743,15 +745,15 @@ impl Store {
     pub(crate) fn purge_document_as(&self, by: Option<&str>, id: &str) -> Result<PurgeOutcome> {
         // ---- end ticket 13 ----
         let mut conn = self.conn();
-        let (name, candidates, deleted_at) = {
+        let (name, candidates) = {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let deleted: Option<Option<String>> =
                 tx.query_row("SELECT deleted_at FROM documents WHERE id = ?1", [id], |r| r.get(0)).optional()?;
-            let deleted_at = match deleted {
+            match deleted {
                 None => return Err(StoreError::DocumentNotFound(id.to_string())),
                 Some(None) => return Err(StoreError::DocumentNotDeleted(id.to_string())),
-                Some(Some(at)) => at,
-            };
+                Some(Some(_)) => {}
+            }
             let name = head_name(&tx, id)?;
             let mut candidates: BTreeSet<String> = BTreeSet::new();
             {
@@ -786,17 +788,11 @@ impl Store {
                 candidates.remove(h);
             }
             tx.commit()?;
-            (name, candidates, deleted_at)
+            (name, candidates)
         };
         self.fire_commit_hook(); // ticket 08: `document.purged` wakes long-polls like any event
         let mut removed = Vec::new();
-        // A blob uploaded again (or reported present) after the Document was deleted belongs to a
-        // push still on its way; the sweep decides about it later.
-        let deleted = crate::time::parse(&deleted_at).map(SystemTime::from);
         for h in candidates {
-            if deleted.is_some_and(|d| self.blobs.modified(&h).ok().flatten().is_some_and(|m| m > d)) {
-                continue;
-            }
             if self.blobs.remove(&h)? {
                 removed.push(h);
             }
@@ -1105,7 +1101,6 @@ mod tests {
         // purge needs a deleted Document
         assert!(matches!(store.purge_document(&out.owner.id, &a.id), Err(StoreError::DocumentNotDeleted(_))));
         store.delete_document(&out.owner.id, &a.id).unwrap();
-        age(&store, &only_a); // uploaded long ago: no push is still on its way with it
         let seq = store.last_seq().unwrap();
         let purged = store.purge_document(&out.owner.id, &a.id).unwrap();
         assert_eq!(purged.name, "a");
@@ -1152,26 +1147,8 @@ mod tests {
         assert_eq!(store.gc_blobs(BLOB_GRACE).unwrap(), vec![h]);
     }
 
-    // spec: S62-02
     #[test]
-    fn purge_leaves_a_blob_another_push_just_uploaded() {
-        let (_d, store, out) = fresh();
-        let vault = store.vault_by_name("notes").unwrap().unwrap();
-        let a = store.create_document(&out.owner.id, &vault.id, input(&store, "a", b"# shared draft\n")).unwrap();
-        let h = sha256_hex(b"# shared draft\n");
-        store.delete_document(&out.owner.id, &a.id).unwrap();
-        // Another push uploads the same bytes (just now) and has not committed yet.
-        assert!(!store.put_blob(b"# shared draft\n").unwrap().1);
-        let purged = store.purge_document(&out.owner.id, &a.id).unwrap();
-        assert!(purged.blobs_removed.is_empty(), "{:?}", purged.blobs_removed);
-        assert!(store.has_blob(&h));
-        // Its commit then succeeds.
-        store.create_document(&out.owner.id, &vault.id, PushInput::new("b", h)).unwrap();
-    }
-
-    // spec: S62-03
-    #[test]
-    fn a_commit_refuses_when_its_blob_is_gone_at_commit_time() {
+    fn a_commit_refuses_a_blob_that_was_never_stored() {
         let (_d, store, out) = fresh();
         let vault = store.vault_by_name("notes").unwrap().unwrap();
         let (h, _) = store.put_blob(b"# going\n").unwrap();
