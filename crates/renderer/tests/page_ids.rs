@@ -60,3 +60,23 @@ fn an_image_a_comment_shows_as_a_link_follows_the_prefix_too() {
     .html;
     assert_eq!(values(&html, "href"), ["#h-cd-data", "#h-cd-data"], "{html}");
 }
+
+// spec: S60-01
+#[test]
+fn names_the_page_scripts_read_on_window_are_prefixed_and_named_properties_go() {
+    let md = "<p><img id=\"AnnotaryEmbed\" alt=\"a\"> <span id=\"cdSite\">s</span> <span id=\"cdq\">q</span> \
+              <span id=\"__cdEmbedPath\">p</span> <span id=\"__annotarySite\">t</span> \
+              <span id=\"addEventListener\">e</span> <img name=\"getElementById\" alt=\"g\"> \
+              <a name=\"top\">top</a> <span id=\"cdx\">kept</span></p>\n\n\
+              <details name=\"faq\"><summary>one</summary>a</details>\n";
+    let html = render_html(md, &[]);
+    for owned in ["AnnotaryEmbed", "cdSite", "cdq", "__cdEmbedPath", "__annotarySite", "addEventListener"] {
+        assert!(html.contains(&format!("id=\"h-{owned}\"")), "{owned}: {html}");
+    }
+    assert_eq!(
+        values(&html, "name"),
+        ["top", "faq"],
+        "an img's `name` goes; a link's and a details group's stay: {html}"
+    );
+    assert!(html.contains("id=\"cdx\""), "{html}");
+}
