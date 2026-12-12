@@ -745,6 +745,11 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S60-01 — rendered content gives an `h-` prefix to any `id` equal to a `window` property the page scripts read (`AnnotaryEmbed`, `cdSite`, `cdq`, `__cd…`, `__annotary…`, the event-target methods, any case), and drops `name` on the elements a browser exposes by name (`img`, `embed`, `object`, `form`, `iframe`), keeping it on links and `details` groups (story 142)
 - S60-02 — every `window.NAME` the page scripts read is either the browser's own (defined on the window or `Window.prototype`) or one rendered content cannot take; a new one fails a test until it is listed (story 117)
 
+## The session cookie is Secure over https
+
+- S58-01 — the `cd_session` cookie carries `Secure` when the browser reached the server over https: a local proxy's `X-Forwarded-Proto: https`, or, when a proxy forwards it without saying which, an https server URL; the cookie that clears it on logout carries it too (story 24)
+- S58-02 — a browser that reaches the plain-http listener directly (loopback or a LAN address, no proxy header) gets a cookie without `Secure`, whatever the server's URL, and so does a request a proxy marks `X-Forwarded-Proto: http` (story 24)
+
 ## Loopback trust and raw blobs, narrowed further
 
 - S61-01 — loopback trust ends at any header a proxy or CDN adds (`X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `CDN-Loop`, beside the earlier four), and at a request line whose authority names another host whatever `Host` says (story 24)
@@ -779,7 +784,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 21 — `token mint|list|revoke`, `last_used_at`, name/expiry → S01-08, S06-07, S06-08, S12-02
 - 22 — Tokens shown once, hashed, no expiry by default → S01-09, S06-07
 - 23 — optional local password (argon2id) → S06-09, S12-03, S19-01, S19-02, S23-02, S30-01, S30-02, S30-03
-- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03, S61-01
+- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03, S58-01, S58-02, S61-01
 - 25 — CLI always needs a credential; `login` refuses without a password → S06-11, S06-12
 - 26 — `login` saves a profile (no default profile since 2026-10-21) → S06-12, S06-13
 - 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08, S56-06
