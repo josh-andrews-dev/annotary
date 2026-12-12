@@ -747,8 +747,8 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 
 ## The session cookie is Secure over https
 
-- S58-01 — the `cd_session` cookie carries `Secure` when the browser reached the server over https: a local proxy's `X-Forwarded-Proto: https`, or, with no such header, an https server URL; the cookie that clears it on logout carries it too (story 24)
-- S58-02 — a browser on plain-http loopback gets a cookie without `Secure`, whatever the server's URL, and so does a request a proxy marks `X-Forwarded-Proto: http` (story 24)
+- S58-01 — the `cd_session` cookie carries `Secure` when the browser reached the server over https: a local proxy's `X-Forwarded-Proto: https`, or, when a proxy forwards it without saying which, an https server URL; the cookie that clears it on logout carries it too (story 24)
+- S58-02 — a browser that reaches the plain-http listener directly (loopback or a LAN address, no proxy header) gets a cookie without `Secure`, whatever the server's URL, and so does a request a proxy marks `X-Forwarded-Proto: http` (story 24)
 
 ## Stories
 

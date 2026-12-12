@@ -475,3 +475,16 @@ fn plain_http_loopback_keeps_a_cookie_without_secure() {
     let r = call(&app, "127.0.0.1:50000", "POST", "/login", &http, "password=pw-12345678&next=%2F");
     assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
 }
+
+// spec: S58-02
+#[test]
+fn a_direct_plain_http_request_by_lan_address_gets_a_cookie_without_secure() {
+    // The listener speaks plain http, so a request with no proxy header came over http, whatever
+    // the server's URL or public URL says; a `Secure` cookie would be dropped and sign-in fail.
+    let ts = TestServer::start();
+    ts.store.set_public_url(None, Some("https://annotary.example.com")).unwrap();
+    let app = app_at(&ts, "https://annotary.example.ts.net", Some("pw-12345678"));
+    let direct = [FORM, ("accept", "text/html"), ("host", "192.0.2.5:7777")];
+    let r = call(&app, "192.0.2.20:50000", "POST", "/login", &direct, "password=pw-12345678&next=%2F");
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+}

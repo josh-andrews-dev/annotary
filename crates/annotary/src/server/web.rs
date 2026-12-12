@@ -34,9 +34,9 @@ use super::error::ApiError;
 use super::ui::esc;
 
 /// Should the session cookie carry `Secure`? Yes when the browser reached the server over https:
-/// a proxy says so (`X-Forwarded-Proto`, or `proto=` in `Forwarded`); with neither, when the
-/// server's URL or its public URL is https, unless a browser on this machine reached it directly
-/// by a loopback name (plain-http loopback keeps a cookie it can use).
+/// a proxy says so (`X-Forwarded-Proto`, or `proto=` in `Forwarded`); with neither, when another
+/// proxy header is present and the server's URL or its public URL is https. The listener speaks
+/// only plain http, so a request with no proxy header came over http and gets no `Secure`.
 pub fn cookie_secure(st: &AppState, headers: &HeaderMap) -> bool {
     let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
     if let Some(proto) = value("x-forwarded-proto") {
@@ -50,7 +50,7 @@ pub fn cookie_secure(st: &AppState, headers: &HeaderMap) -> bool {
         return proto == "https";
     }
     let via_proxy = super::login_guard::FORWARDED_HEADERS.iter().any(|h| headers.contains_key(*h));
-    if !via_proxy && value("host").is_some_and(|h| super::login_guard::is_own_name(&h, "")) {
+    if !via_proxy {
         return false;
     }
     let https = |u: &str| u.trim().to_ascii_lowercase().starts_with("https://");
