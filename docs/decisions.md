@@ -684,5 +684,6 @@ Chose to give every rendered `id` / `name` in the page's `cd-` namespace an `h-`
 slugs included) and to rewrite `#cd-…` links to match, in renderer 1.2.0, so the `RENDERER_VERSION`
 check re-renders stored Versions on first read with no stored Version rewritten; rejected dropping
 those ids, because links inside the Document to them would stop landing. `app.js` also reads its
-data only from the page's own `<script type="application/json" id="cd-data">`, which rendered
-content can never contain.
+data only from a `script#cd-data` element (the page's own; rendered content never holds a
+`<script>`), a selector rather than a comment in `app.js`, which is inlined into every page under
+a byte ceiling.

@@ -33,11 +33,9 @@ function main() {
   window.cdq = null; // a previous embed page's Questions hook
   var app = document.querySelector('.cd-app');
   if (!app) return;
-  // The server's own data block: a script element, which rendered content can never contain.
-  var dataEl = document.querySelector('script#cd-data[type="application/json"]');
+  var dataEl = document.querySelector('script#cd-data');
   var D = null;
   try { D = dataEl ? JSON.parse(dataEl.textContent) : null; } catch (e) { D = null; }
-  if (D) { D.version = +D.version || 0; D.head = +D.head || 0; } // written into HTML as numbers
   var docEl = app.querySelector('.cd-doc');
   var WIDE = 850;
 
