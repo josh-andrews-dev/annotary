@@ -24,9 +24,10 @@ served from an opaque sandbox origin, commented on with page Threads and pins. T
   references (`html_refs` / `css_refs`: `src`, `srcset`, `poster`, `data`, `link href`, `url()`,
   `@import`; never `<a>`, `<form>`, `<base>`) are warnings, `--strict` exit 5.
   `--bundle-externals` fetches with `fetch_public` (`is_public` on every address the host resolves
-  to, again after each of at most five redirects; each hop is looked up once and ureq connects
-  only to those checked addresses through the `Checked` resolver, with no proxy, so a second
-  lookup cannot answer differently; `fetch_checked` takes the lookup for tests, S59-01; `ASSET_MAX` per file, at most 100 files,
+  to, and again after each of at most five redirects; each hop is looked up once, and ureq connects
+  only to those checked addresses through the `Checked` resolver with no proxy so a second lookup
+  cannot return different addresses; `fetch_checked` accepts the lookup function for tests, S59-01;
+  `ASSET_MAX` per file, at most 100 files,
   stylesheets two levels deep) into `_vendor/<sha256[..16]>.<ext>` and rewrites the uploaded copy
   only; if a `_vendor/` path already exists in the folder (such as in a site pulled after an earlier bundle), bundling replaces its bytes in place rather than adding a second manifest entry. Head moved: file-by-file containment (`site::contains_head`) on both sides. The head's
   Answers must be in `annotary.questions.json` (`questions::recorded_site`).
