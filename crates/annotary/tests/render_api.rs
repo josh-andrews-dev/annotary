@@ -436,3 +436,26 @@ fn a_quoted_span_holding_script_markup_leaves_the_page_scripts_loading() {
     assert!(parsed.to_string().contains("<!--<script>"), "the quote survives: {parsed}");
     assert!(page[end..].contains("type=\"module\""), "the page's own script follows");
 }
+
+// spec: S57-02
+#[test]
+fn a_document_cannot_supply_an_element_with_one_of_the_pages_ids() {
+    let ts = TestServer::start();
+    let tok = ts.owner_token.clone();
+    let md = "# cd app\n\n<div id=\"cd-data\">{\"version\": \"x\"}</div>\n\n<p id=\"cd-doc\">y</p>\n";
+    let md_hash = upload(&ts, &tok, md.as_bytes());
+    let (status, doc) =
+        ts.post("/api/v1/docs", Some(&tok), &json!({ "vault": "notes", "name": "ids", "md_hash": md_hash }));
+    assert_eq!(status, 201, "{doc}");
+    let id = doc["id"].as_str().unwrap().to_string();
+    for path in [format!("/d/{id}"), format!("/d/{id}/v/1")] {
+        let (status, _, body) = get_raw(&ts, None, &path);
+        assert_eq!(status, 200, "{path}");
+        let page = String::from_utf8_lossy(&body);
+        for owned in ["cd-data", "cd-doc", "cd-app"] {
+            assert_eq!(page.matches(&format!("id=\"{owned}\"")).count(), 1, "{path}: one #{owned}, the page's own");
+        }
+        assert!(page.contains("<script type=\"application/json\" id=\"cd-data\">"), "{path}");
+        assert!(page.contains("id=\"h-cd-data\"") && page.contains("id=\"h-cd-app\""), "{path}: {page}");
+    }
+}

@@ -316,6 +316,7 @@ impl<'a> Writer<'a> {
         if s.is_empty() {
             s.push_str("section");
         }
+        let s = crate::own_id(&s).into_owned(); // `# cd data` must not take a page element's id
         let n = self.slugs.entry(s.clone()).or_insert(0);
         let out = if *n == 0 { s.clone() } else { format!("{s}-{n}") };
         *n += 1;
@@ -552,7 +553,7 @@ impl<'a> Writer<'a> {
                     Target::Asset(a) => push_attr(&mut s, "href", &a.url().unwrap_or_default()),
                     Target::External | Target::AsWritten => {
                         if url_allowed(&dest_url, false) {
-                            push_attr(&mut s, "href", &dest_url);
+                            push_attr(&mut s, "href", &crate::own_fragment(&dest_url));
                         }
                     }
                 }

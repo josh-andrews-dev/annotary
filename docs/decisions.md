@@ -677,3 +677,12 @@ to skip every `pull --assets` file that would land outside `--out`, honest `../s
 included, with the existing "unusable path" note; rejected a flag that names how far up a ref may
 go for now, because its help text needs a copy pass, which was unavailable, and the security fix
 should not wait for it.
+
+## 2026-12-12: a Document never takes one of the page's ids
+
+Chose to give every rendered `id` / `name` in the page's `cd-` namespace an `h-` prefix (heading
+slugs included) and to rewrite `#cd-…` links to match, in renderer 1.2.0, so the `RENDERER_VERSION`
+check re-renders stored Versions on first read with no stored Version rewritten; rejected dropping
+those ids, because links inside the Document to them would stop landing. `app.js` also reads its
+data only from the page's own `<script type="application/json" id="cd-data">`, which rendered
+content can never contain.
