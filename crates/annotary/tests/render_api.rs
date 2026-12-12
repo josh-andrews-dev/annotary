@@ -408,3 +408,31 @@ fn the_asset_scan_sees_a_reference_between_dollar_amounts() {
         assert!(!html.contains("<math"), "{html}");
     }
 }
+
+// spec: S56-05
+#[test]
+fn a_quoted_span_holding_script_markup_leaves_the_page_scripts_loading() {
+    let ts = TestServer::start();
+    let tok = ts.owner_token.clone();
+    let md_hash = upload(&ts, &tok, b"Plain `<!--<script>` text.\n");
+    let (status, doc) =
+        ts.post("/api/v1/docs", Some(&tok), &json!({ "vault": "notes", "name": "markup", "md_hash": md_hash }));
+    assert_eq!(status, 201, "{doc}");
+    let id = doc["id"].as_str().unwrap().to_string();
+    let (status, thread) = ts.post(
+        &format!("/api/v1/docs/{id}/threads"),
+        Some(&tok),
+        &json!({ "subject": "span", "range": "1:7-1:20", "body": "a comment" }),
+    );
+    assert_eq!(status, 201, "{thread}");
+    let (_, _, body) = get_raw(&ts, None, &format!("/d/{id}"));
+    let page = String::from_utf8_lossy(&body);
+    let open = "id=\"cd-data\">";
+    let start = page.find(open).expect("cd-data") + open.len();
+    let end = start + page[start..].find("</script>").unwrap();
+    let data = &page[start..end];
+    assert!(!data.contains('<'), "markup inside the embedded JSON: {data}");
+    let parsed: Value = serde_json::from_str(data).expect("cd-data is JSON");
+    assert!(parsed.to_string().contains("<!--<script>"), "the quote survives: {parsed}");
+    assert!(page[end..].contains("type=\"module\""), "the page's own script follows");
+}

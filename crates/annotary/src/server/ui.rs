@@ -510,9 +510,11 @@ fn push_mentions(out: &mut String, text: &str, handles: &[String], verbatim: boo
     out.push_str(&text[copied..]);
 }
 
-/// Serialize a JSON value for an inline `<script type="application/json">` (no `</script>` escape).
+/// Serialize a JSON value for an inline `<script type="application/json">`. Every `<` becomes
+/// `\u003c`: a `</script>` or a `<!--<script>` left in the text would end the element early or
+/// keep it open past its own end tag, swallowing the page's scripts. `JSON.parse` reads it back.
 pub fn json_for_script(v: &serde_json::Value) -> String {
-    serde_json::to_string(v).unwrap_or_else(|_| "null".into()).replace("</", "<\\/")
+    serde_json::to_string(v).unwrap_or_else(|_| "null".into()).replace('<', "\\u003c")
 }
 
 #[cfg(test)]
@@ -624,7 +626,11 @@ mod tests {
 
     #[test]
     fn script_json_and_times() {
-        assert_eq!(json_for_script(&serde_json::json!({"a": "</script><b>"})), "{\"a\":\"<\\/script><b>\"}");
+        assert_eq!(json_for_script(&serde_json::json!({"a": "</script><b>"})), "{\"a\":\"\\u003c/script>\\u003cb>\"}");
+        let quoted = serde_json::json!({"quote": "Plain <!--<script> text"});
+        let out = json_for_script(&quoted);
+        assert!(!out.contains('<'), "{out}");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap(), quoted);
         assert_eq!(fallback_time("2026-08-14T09:12:04.123Z"), "2026-08-14 09:12Z");
         assert!(
             time_tag("2026-08-14T09:12:04.123Z", true).starts_with(
