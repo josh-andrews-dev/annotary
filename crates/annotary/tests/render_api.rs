@@ -185,8 +185,47 @@ fn a_version_without_html_or_with_an_old_renderer_is_rendered_by_the_server_and_
         &json!({ "name": "plan", "md_hash": md_hash, "manifest": [{"ref": "y.png", "type": "image/png", "missing": true}], "html_hash": newer, "renderer": "99.0.0" }),
     );
     assert_eq!(status, 201);
-    let (_, _, body) = get_raw(&ts, Some(&tok), &format!("/api/v1/docs/{id}/versions/3/html"));
-    assert_eq!(body, b"<p data-l=\"1-1\">from a newer client</p>\n", "never downgraded on read");
+    // A renderer newer than the server's proves nothing: the server's own render is served.
+    let (_, headers, body) = get_raw(&ts, Some(&tok), &format!("/api/v1/docs/{id}/versions/3/html"));
+    assert_eq!(String::from_utf8_lossy(&body), expected);
+    assert_eq!(header(&headers, "x-annotary-renderer"), Some(RENDERER_VERSION));
+}
+
+// spec: S56-01
+#[test]
+fn stored_html_that_is_not_the_servers_render_is_never_served() {
+    let ts = TestServer::start();
+    let (_, writer) = ts.add_member("pat");
+    let md_hash = upload(&ts, &writer, MD);
+    // A commit that names some other HTML as its render, claiming the server's own renderer.
+    let forged = b"<h1 data-l=\"1-1\">Plan</h1><script id=\"cd-test-pushed\">window.pushed=1</script>\n";
+    let forged_hash = upload(&ts, &writer, forged);
+    let (status, doc) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &json!({ "vault": "notes", "name": "plan", "md_hash": md_hash, "html_hash": forged_hash, "renderer": RENDERER_VERSION }),
+    );
+    assert_eq!(status, 201, "{doc}");
+    let id = doc["id"].as_str().unwrap().to_string();
+    let (status, _) = ts.post(
+        &format!("/api/v1/docs/{id}/versions"),
+        Some(&writer),
+        &json!({ "name": "plan", "md_hash": md_hash, "manifest": [{"ref": "z.png", "type": "image/png", "missing": true}], "html_hash": forged_hash, "renderer": RENDERER_VERSION }),
+    );
+    assert_eq!(status, 201);
+    // The owner's views: Document page, Version page, Compare and the raw endpoint (a loopback
+    // browser with no password is the owner).
+    for path in [format!("/d/{id}"), format!("/d/{id}/v/1"), format!("/d/{id}/diff?from=1&to=2")] {
+        let (status, _, body) = get_raw(&ts, None, &path);
+        let page = String::from_utf8_lossy(&body);
+        assert_eq!(status, 200, "{path}: {page}");
+        assert!(!page.contains("cd-test-pushed"), "{path} serves the pushed HTML");
+    }
+    let (_, _, body) = get_raw(&ts, Some(&ts.owner_token), &format!("/api/v1/docs/{id}/versions/1/html"));
+    assert_eq!(String::from_utf8_lossy(&body), client_html());
+    // The server's render replaced the stored one.
+    let (_, v1) = ts.get(&format!("/api/v1/docs/{id}/versions/1"), Some(&ts.owner_token));
+    assert_eq!(v1["html_hash"], sha256_hex(client_html().as_bytes()));
 }
 
 // spec: S09-11, S09-13

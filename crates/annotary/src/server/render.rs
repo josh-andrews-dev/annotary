@@ -15,7 +15,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use annotary_renderer::{Asset, RENDERER_VERSION, is_current, render_html};
+use annotary_renderer::{Asset, RENDERER_VERSION, render_html};
 use annotary_store::{DeletedFilter, DocFilter, DocumentView, Right, VersionView};
 
 use super::app::AppState;
@@ -34,18 +34,30 @@ fn render_version(st: &AppState, v: &VersionView) -> Result<String, ApiError> {
     Ok(render_html(&text, &assets))
 }
 
-/// The rendered HTML of a Version: the stored blob when it is current, else a fresh server
-/// render, stored and recorded (`version.rendered`). Returns `(html, html_hash, renderer)`.
+/// The rendered HTML of a Version: the stored blob when it is byte-for-byte this server's own
+/// render, else a fresh server render, stored and recorded (`version.rendered`). Returns
+/// `(html, html_hash, renderer)`. A pusher chooses `html_hash`, so a stored blob is served only
+/// once this process has rendered the Version itself and found the same hash (the renderer is
+/// byte-stable); an older or newer `renderer` is never taken as proof.
 pub fn ensure_html(st: &AppState, member_id: &str, v: &VersionView) -> Result<(Vec<u8>, String, String), ApiError> {
-    if let (Some(hash), true) = (&v.html_hash, is_current(v.renderer.as_deref()))
+    let key = |hash: &str| (v.doc_id.clone(), v.number, hash.to_string());
+    if let Some(hash) = &v.html_hash
+        && v.renderer.as_deref() == Some(RENDERER_VERSION)
+        && st.verified_html.lock().is_ok_and(|set| set.contains(&key(hash)))
         && let Some(bytes) = st.store.read_blob(hash)?
     {
-        return Ok((bytes, hash.clone(), v.renderer.clone().unwrap_or_default()));
+        return Ok((bytes, hash.clone(), RENDERER_VERSION.to_string()));
     }
     let html = render_version(st, v)?;
-    let (hash, _) = st.store.put_blob(html.as_bytes())?;
-    st.store.set_version_html(member_id, &v.doc_id, v.number, &hash, RENDERER_VERSION)?;
-    tracing::info!("rendered {} v{} on read (renderer {})", v.doc_id, v.number, RENDERER_VERSION);
+    let hash = annotary_sidecar::identity::sha256_hex(html.as_bytes());
+    if v.html_hash.as_deref() != Some(hash.as_str()) || v.renderer.as_deref() != Some(RENDERER_VERSION) {
+        st.store.put_blob(html.as_bytes())?;
+        st.store.set_version_html(member_id, &v.doc_id, v.number, &hash, RENDERER_VERSION)?;
+        tracing::info!("rendered {} v{} on read (renderer {})", v.doc_id, v.number, RENDERER_VERSION);
+    }
+    if let Ok(mut set) = st.verified_html.lock() {
+        set.insert(key(&hash));
+    }
     Ok((html.into_bytes(), hash, RENDERER_VERSION.to_string()))
 }
 
@@ -53,7 +65,11 @@ pub fn ensure_html(st: &AppState, member_id: &str, v: &VersionView) -> Result<(V
 fn rerender_version(st: &AppState, member_id: &str, v: &VersionView) -> Result<bool, ApiError> {
     let html = render_version(st, v)?;
     let (hash, _) = st.store.put_blob(html.as_bytes())?;
-    Ok(st.store.set_version_html(member_id, &v.doc_id, v.number, &hash, RENDERER_VERSION)?)
+    let changed = st.store.set_version_html(member_id, &v.doc_id, v.number, &hash, RENDERER_VERSION)?;
+    if let Ok(mut set) = st.verified_html.lock() {
+        set.insert((v.doc_id.clone(), v.number, hash));
+    }
+    Ok(changed)
 }
 
 /// Every Version of a Document: `(versions, changed)`.

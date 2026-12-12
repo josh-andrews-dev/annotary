@@ -726,6 +726,15 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S55-03 — the list's top bar stays one row at 1440 px and keeps wrapping below 850 px, and a site whose Name is long keeps its header one row at 1440 px (story 174)
 - S55-04 — from 850 px up no part of the Document header overlaps another and nothing scrolls sideways: a long Vault name, a deleted Document's `deleted` chip and Restore, and an iPad's "Open in Annotary" chip each count at their full width, so the controls wrap rather than overlap (story 174)
 
+## Pushed content never runs as the app, and local trust is narrowed
+
+- S56-01 — the server serves only HTML it rendered itself: a Version's stored `html_hash` reaches the Document page, the Version page, Compare and `GET /api/v1/docs/{id}/versions/{n}/html` only when it is byte for byte the server's own render of that Version; any other stored HTML (a different blob, or a `renderer` older or newer than the server's) is replaced by the server's render on first read, with no step for an existing store (story 142)
+- S56-02 — `GET /a/{hash}` keeps pushed bytes off the app origin: every answer carries `X-Content-Type-Options: nosniff` and a sandboxing `Content-Security-Policy` (PDF excepted), a recorded type outside the Asset types the CLI records is served as `application/octet-stream` with `Content-Disposition: attachment`, and an HTML site's files are not served there at all (story 121)
+- S56-03 — loopback trust also needs a loopback `Host`: a loopback peer whose `Host` is another name is not signed in (a page ⇒ `303 /login`, no cookie), and a request whose `Host` (or `Origin`) is not a name the server answers to is refused before any route (421) (story 24)
+- S56-04 — `pull --assets` never writes outside `--out`: an Asset whose ref climbs out with `..`, or whose folder resolves outside `--out` through a symlink, is skipped with a note naming it and counted in the summary (story 64)
+- S56-05 — JSON the server embeds in a page escapes every `<`, so a quoted span holding `<!--<script>` leaves the page's own scripts loading (story 117)
+- S56-06 — `config.toml` is created owner-readable only (0600) before any Token is written into it, and a data dir the CLI creates is 0700 (story 27)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -755,10 +764,10 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 21 — `token mint|list|revoke`, `last_used_at`, name/expiry → S01-08, S06-07, S06-08, S12-02
 - 22 — Tokens shown once, hashed, no expiry by default → S01-09, S06-07
 - 23 — optional local password (argon2id) → S06-09, S12-03, S19-01, S19-02, S23-02, S30-01, S30-02, S30-03
-- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01
+- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03
 - 25 — CLI always needs a credential; `login` refuses without a password → S06-11, S06-12
 - 26 — `login` saves a profile (no default profile since 2026-10-21) → S06-12, S06-13
-- 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08
+- 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08, S56-06
 - 28 — exit 3 message (env var, `--profile`, `login`, profiles) → S01-15
 - 29 — exit 4 names the Right + `member grant` hint → S01-07, S06-01, S06-14
 - 30 — Rights = read/comment/action/write per Vault → S02-31, S04-17, S05-13, S06-01, S26-09
@@ -795,7 +804,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 61 — `pull` writes `<name>.md` + `<name>.annotary` → S02-14
 - 62 — `pull --version N` writes N's Name, `base_version: N` → S02-15
 - 63 — `pull` refuses over local edits unless `--force` → S02-16
-- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13
+- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13, S56-04
 - 65 — `pull` stdout line + stderr summary → S02-14, S03-13
 - 66 — `delete` soft, `restore` → S02-17
 - 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10
@@ -848,11 +857,11 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 114 — `wait` without DOC covers every readable Document → S08-09
 - 115 — SSE on the events endpoint → S08-10, S11-07, S25-01
 - 116 — in-app what's new → S08-10, S11-07
-- 117 — Document view: margin cards ≥ 850 px, inline below → S10-01, S10-03, S10-11, S10-12, S28-01, S31-05
+- 117 — Document view: margin cards ≥ 850 px, inline below → S10-01, S10-03, S10-11, S10-12, S28-01, S31-05, S56-05
 - 118 — narrow header line + overlay, no bottom bar → S10-04, S31-05
 - 119 — select → pill → composer (head only) → S11-01, S27-01, S36-01
 - 120 — media → pill → whole-Asset Thread → S11-02, S27-01, S36-01
-- 121 — Asset links are plain text, open in a new tab → S09-06, S10-07, S11-02
+- 121 — Asset links are plain text, open in a new tab → S09-06, S10-07, S11-02, S56-02
 - 122 — refined: frozen quote + `now:` + dotted underline → S10-05
 - 123 — orphaned behind a disclosure, still replyable → S10-05
 - 124 — Version `<select>` + older-Version banner → S10-06, S35-01
@@ -873,7 +882,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 139 — sparse history rule shared by CLI and server → S07-08
 - 140 — YAML/JSONL/minified rejected → S02-25
 - 141 — W3C Web Annotation export = a backlog mapping → S02-33
-- 142 — edge render → viewer-agnostic HTML blob + renderer version → S09-02, S09-03, S09-04, S09-06, S09-07, S09-08, S44-01, S44-02, S44-03, S44-04, S44-05
+- 142 — edge render → viewer-agnostic HTML blob + renderer version → S09-02, S09-03, S09-04, S09-06, S09-07, S09-08, S44-01, S44-02, S44-03, S44-04, S44-05, S56-01
 - 143 — server fallback renderer + `rerender` → S09-09, S09-10, S09-11
 - 144 — CLI submits `placements[]`, server spot-verifies → S07-06, S07-07, S07-16, S09-08
 - 145 — renderer/diff/sidecar crates build to WASM → S07-15, S09-12

@@ -44,6 +44,10 @@ pub struct AppState {
     pub sandbox: super::sandbox::SandboxSettings,
     /// The content sessions site pages reuse (`sandbox::page_session`).
     pub page_sessions: Arc<super::sandbox::PageSessions>,
+    /// Versions whose stored HTML this process has checked is byte-for-byte its own render
+    /// (`render::ensure_html`), by `(doc_id, number, html_hash)`. Stored HTML outside it is never
+    /// served: a pusher may have sent it.
+    pub verified_html: Arc<std::sync::Mutex<std::collections::HashSet<(String, u32, String)>>>,
 }
 
 impl AppState {
@@ -68,6 +72,7 @@ impl AppState {
             login_throttle: Arc::default(),
             sandbox: Default::default(),
             page_sessions: Arc::default(),
+            verified_html: Arc::default(),
         }
     }
 
