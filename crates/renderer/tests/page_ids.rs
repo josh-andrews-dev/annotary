@@ -49,3 +49,14 @@ fn a_heading_slug_in_the_page_namespace_is_prefixed_and_links_follow_it() {
     assert!(hrefs.contains(&"#h-CD-Data".to_string()), "{hrefs:?}");
     assert!(hrefs.contains(&"#cdx".to_string()), "{hrefs:?}");
 }
+
+// spec: S57-01
+#[test]
+fn an_image_a_comment_shows_as_a_link_follows_the_prefix_too() {
+    let html = annotary_renderer::render(
+        "![data](#cd-data) and [ok](#cd-data)\n",
+        &annotary_renderer::Options { assets: &[], embeds: false },
+    )
+    .html;
+    assert_eq!(values(&html, "href"), ["#h-cd-data", "#h-cd-data"], "{html}");
+}

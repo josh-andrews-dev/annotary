@@ -714,7 +714,7 @@ impl<'a> Writer<'a> {
         };
         let link = |s: &mut String, href: &str, text: &str| {
             s.push_str("<a");
-            push_attr(s, "href", href);
+            push_attr(s, "href", &crate::own_fragment(href));
             title(s);
             s.push('>');
             escape_text(text, s);
