@@ -87,7 +87,7 @@ impl Checker {
 
     fn write_cache(&self, cache: &Cache) -> bool {
         let tmp = self.cache_path.with_extension(format!("json.{}.tmp", std::process::id()));
-        let wrote = self.cache_path.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok())
+        let wrote = self.cache_path.parent().is_some_and(|p| crate::paths::create_private_dir(p).is_ok())
             && serde_json::to_vec(cache).is_ok_and(|bytes| std::fs::write(&tmp, bytes).is_ok())
             && std::fs::rename(&tmp, &self.cache_path).is_ok();
         if !wrote {
@@ -197,6 +197,17 @@ mod tests {
         assert!(!enabled("0.3.0", false, true, false));
         assert!(!enabled("0.3.0", false, false, true));
         assert!(!enabled("0.0.0", true, true, false), "off beats the override");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_creates_a_missing_data_dir_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        let c = Checker { cache_path: root.join(CACHE_FILE), url: String::new(), current: "0.1.0" };
+        assert!(c.write_cache(&Cache { checked_at: 1, latest: None }));
+        assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

@@ -66,6 +66,48 @@ struct Planned {
     unchanged: bool,
 }
 
+/// Where `out/reference` lands, when that stays inside `out` (which exists): the path with `..`
+/// resolved, inside `out` once every folder on the way that exists is resolved through its
+/// symlinks, and not a symlink itself.
+/// Another Member chose the name: write only a file of a supported Asset type, with no dot
+/// segment (`.cargo/`, `.npmrc`), so a pull never creates a file tools in the folder load or run
+/// on their own (`conftest.py`, `Makefile`, `.vscode/tasks.json`).
+fn plain_asset_name(reference: &str) -> bool {
+    crate::assets::types::type_of(reference).is_some()
+        && reference.split('/').all(|seg| !seg.starts_with('.') || seg == "." || seg == "..")
+}
+
+fn inside(out: &Path, reference: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let root = out.canonicalize().ok()?;
+    let mut path = root.clone();
+    for c in Path::new(reference).components() {
+        match c {
+            Component::Normal(part) => path.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                path.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if !path.starts_with(&root) || std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return None;
+    }
+    // The deepest folder on the way that exists decides; the rest is created inside it.
+    let mut dir = path.parent();
+    while let Some(d) = dir {
+        if let Ok(real) = d.canonicalize() {
+            return real.starts_with(&root).then_some(path);
+        }
+        if std::fs::symlink_metadata(d).is_ok() {
+            return None; // there but unresolvable: a dangling symlink
+        }
+        dir = d.parent();
+    }
+    None
+}
+
 pub fn run(ctx: &Ctx, a: PullArgs) -> CliResult<()> {
     if ctx.out.json.as_ref() == Some(&JsonMode::ListFields) {
         return ctx.out.json_records(&FIELDS, Vec::new(), true);
@@ -182,11 +224,15 @@ pub fn run(ctx: &Ctx, a: PullArgs) -> CliResult<()> {
         let mut differing: Vec<String> = Vec::new();
         for entry in sc.as_ref().map(|s| s.assets.as_slice()).unwrap_or(&[]) {
             let Some(hash) = entry.hash.as_deref().filter(|_| !entry.missing) else { continue };
-            if annotary_store::manifest::check_ref(&entry.reference).is_err() {
+            if annotary_store::manifest::check_ref(&entry.reference).is_err() || !plain_asset_name(&entry.reference) {
                 ctx.out.note(&format!("note: asset {} has an unusable path — not written", entry.reference));
                 continue;
             }
-            let path = out_dir.join(Path::new(&entry.reference));
+            // Another Member wrote the ref: a file that would land outside `--out` is not written.
+            let Some(path) = inside(&out_dir, &entry.reference) else {
+                ctx.out.note(&format!("note: asset {} has an unusable path — not written", entry.reference));
+                continue;
+            };
             let unchanged = match std::fs::read(&path) {
                 Ok(local) => {
                     if sha256_hex(&local) == hash {

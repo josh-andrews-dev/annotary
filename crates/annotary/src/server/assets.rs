@@ -16,7 +16,11 @@ use super::app::AppState;
 use super::auth::Auth;
 use super::blobs::require_any_right;
 use super::error::ApiError;
-use crate::assets::types::sniff_derivative_type;
+use crate::assets::types::{Kind, by_content_type, sniff_derivative_type};
+
+/// What `/a/{hash}` sends with every Asset that may open as a page: no script, no requests, an
+/// opaque origin.
+pub const ASSET_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
 #[derive(Debug, Deserialize, Default)]
 pub struct AssetQuery {
@@ -43,12 +47,18 @@ pub async fn get(
     let Some(bytes) = st.store.read_blob(&serve_hash)? else {
         return Err(ApiError::not_found(format!("no Asset {hash}")));
     };
-    let content_type = if is_derivative {
-        sniff_derivative_type(&bytes).to_string()
-    } else if info.content_type.starts_with("text/") || info.content_type == "image/svg+xml" {
-        format!("{}; charset=utf-8", info.content_type)
-    } else {
-        info.content_type.clone()
+    // Only a type the CLI records for an Asset is served as itself; anything else a manifest
+    // names (HTML, XML, …) would run as a page on the app origin, so it is a download.
+    // The served type is the table's own, never the pusher's string (no parameters of theirs).
+    let matched = by_content_type(&info.content_type);
+    let known = is_derivative || matched.is_some();
+    let content_type = match matched {
+        _ if is_derivative => sniff_derivative_type(&bytes).to_string(),
+        None => "application/octet-stream".to_string(),
+        Some(t) if t.content_type.starts_with("text/") || t.content_type == "image/svg+xml" => {
+            format!("{}; charset=utf-8", t.content_type)
+        }
+        Some(t) => t.content_type.to_string(),
     };
     let base = info.reference.rsplit('/').next().unwrap_or(&info.reference).replace(['"', '\\', '\r', '\n'], "_");
     let filename = if is_derivative {
@@ -67,12 +77,15 @@ pub async fn get(
     };
     set(h, header::CONTENT_TYPE, &content_type);
     set(h, header::CACHE_CONTROL, "public, max-age=31536000, immutable");
-    set(h, header::CONTENT_DISPOSITION, &format!("inline; filename=\"{filename}\""));
+    let disposition = if known { "inline" } else { "attachment" };
+    set(h, header::CONTENT_DISPOSITION, &format!("{disposition}; filename=\"{filename}\""));
     set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(h, header::ETAG, &format!("\"{serve_hash}\""));
-    if content_type.starts_with("image/svg+xml") {
-        // SVG can carry scripts; served same-origin as the app it must never run them.
-        set(h, header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'");
+    // Pushed bytes are served on the app's origin: opened as a page they must never run there.
+    // Video, audio and PDF are left out: their built-in viewers do not open under `sandbox`.
+    let kind = matched.map(|t| t.kind);
+    if is_derivative || !matches!(kind, Some(Kind::Video | Kind::Audio | Kind::Pdf)) {
+        set(h, header::CONTENT_SECURITY_POLICY, ASSET_CSP);
     }
     Ok(resp)
 }

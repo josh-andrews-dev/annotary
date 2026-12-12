@@ -289,3 +289,24 @@ fn an_agent_never_falls_back_to_the_owners_profile() {
     assert!(who(&["token", "list", "--json", "member"], &exported).contains(&"rowan".to_string()));
     assert_eq!(who(&["token", "list", "--json", "member"], &[("ANNOTARY_PROFILE", "agent")]), vec!["agent"]);
 }
+
+// spec: S56-06
+#[cfg(unix)]
+#[test]
+fn the_file_holding_tokens_is_never_readable_by_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let ts = TestServer::start();
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let out = run(home, &["profile", "add", "a", "--server", &ts.url, "--token", "ant_madeup"], None, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&home.join(".annotary")), 0o700, "a data dir the CLI creates");
+    assert_eq!(mode(&home.join(".annotary/config.toml")), 0o600);
+    // An existing data dir keeps its mode.
+    std::fs::set_permissions(home.join(".annotary"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = run(home, &["profile", "add", "b", "--server", &ts.url, "--token", "ant_madeup2"], None, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
+    assert_eq!(mode(&home.join(".annotary")), 0o755);
+    assert_eq!(mode(&home.join(".annotary/config.toml")), 0o600);
+}

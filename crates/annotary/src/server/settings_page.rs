@@ -116,11 +116,6 @@ pub struct Frame<'a> {
     pub data: Value,
 }
 
-/// JSON safe inside `<script type="application/json">`.
-fn json_script(v: &Value) -> String {
-    v.to_string().replace('<', "\\u003c")
-}
-
 /// The page around a Settings group or a Server page (`admin.rs` uses it for the owner pages).
 pub fn render(st: &AppState, auth: &Auth, headers: &HeaderMap, f: Frame<'_>) -> Result<Response, ApiError> {
     let prefs = WebPrefs::load(st, auth, headers)?;
@@ -139,7 +134,7 @@ pub fn render(st: &AppState, auth: &Auth, headers: &HeaderMap, f: Frame<'_>) -> 
         title = esc(f.title),
         extra = f.head_extra,
         body = f.body,
-        json = json_script(&data),
+        json = super::ui::json_for_script(&data),
     );
     let (css, js) = if f.admin {
         (format!("{SETTINGS_CSS}{}", ui::ADMIN_CSS), format!("{SETTINGS_JS}\n{}", ui::ADMIN_JS))
@@ -622,6 +617,6 @@ mod tests {
 
     #[test]
     fn json_in_a_script_tag_never_closes_it() {
-        assert_eq!(json_script(&json!({ "a": "</script>" })), "{\"a\":\"\\u003c/script>\"}");
+        assert_eq!(super::ui::json_for_script(&json!({ "a": "</script>" })), "{\"a\":\"\\u003c/script>\"}");
     }
 }

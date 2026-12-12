@@ -659,3 +659,31 @@ emits, including targets that resolve as written; rejected stripping those chara
 output because the check, not a rewrite, is what keeps the scheme honest. Chose to raise
 `MIN_RENDERER_VERSION` to 1.1.1 with `RENDERER_VERSION` so stored HTML from 1.1.0 renders again on
 read; rejected leaving old renders as they are because they can hold the links this fix refuses.
+
+## 2026-12-12: pushed content never runs as the app, and loopback trust checks the Host
+
+Chose to verify a Version's stored HTML when it is served (render once per Version per process,
+serve the stored blob only when it matches the server's render byte for byte, and otherwise store
+the server's render); rejected trusting `html_hash` at push time and re-rendering every stored
+Version once after the upgrade, because an existing store would then require a manual step and a
+commit-time check alone leaves earlier Versions served unchecked. A `renderer` other than the
+server's is no longer kept as is: a newer client's render is replaced, so renders always follow the
+server's crate. Chose to serve `/a/{hash}` with a sandboxing CSP, a download for types the CLI never
+records, and no HTML site files; rejected handling SVG as the only special case, because any type
+named in a manifest was previously served as itself. Chose to require one of the server's own names
+in `Host` (and `Origin`) for loopback trust; rejected returning 421 for every unknown `Host`,
+because a server reached over `--allow-remote` by a LAN name or address other than its `--url` would
+stop responding. Chose to skip every `pull --assets` file that would land outside `--out` (including
+legitimate `../shared/x.png` refs) with the existing "unusable path" note; rejected adding a flag
+specifying how far up a ref may go for now, because its help text needs a copy pass that was
+unavailable and the security fix should not wait for it.
+
+## 2026-12-12: a Document never takes one of the page's ids
+
+Chose to give every rendered `id` / `name` in the page's `cd-` namespace an `h-` prefix (including
+heading slugs) and rewrite `#cd-…` links to match in renderer 1.2.0, so the `RENDERER_VERSION` check
+re-renders stored Versions on first read without rewriting them up front; rejected dropping those
+IDs, because internal Document links pointing to them would break. `app.js` also reads its data only
+from a `script#cd-data` element (the page's own; rendered content never contains a `<script>`),
+using a selector rather than adding a comment to `app.js`, which is inlined into every page under a
+byte ceiling.

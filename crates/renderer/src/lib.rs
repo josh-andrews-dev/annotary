@@ -20,8 +20,8 @@
 //!   renderer needs; the CLI and the server both go through it, so their renders agree.
 //! - [`refs`] — `MARKDOWN_OPTIONS`, `classify`, `normalize`: shared with the push-time scan.
 //! - [`RENDERER_VERSION`] is recorded on every Version; [`MIN_RENDERER_VERSION`] is the oldest
-//!   the server still serves as-is ([`is_current`]) — bump it when a rendering fix should be
-//!   applied retroactively on read.
+//!   housekeeping still counts as current ([`is_current`]). The server re-renders on read any
+//!   Version whose `renderer` is not [`RENDERER_VERSION`].
 
 pub mod assets;
 pub mod autolink;
@@ -35,10 +35,42 @@ pub use assets::{Asset, Kind};
 pub use html::{Options, Rendered, render};
 
 /// Renderer version recorded on every Version (`renderer` field). Bump on any output change.
-pub const RENDERER_VERSION: &str = "1.1.1";
+pub const RENDERER_VERSION: &str = "1.2.1";
 
-/// The oldest recorded renderer whose HTML the server serves as-is; anything older (or missing,
-/// or unparsable) is re-rendered by the server with this crate on first read and cached.
+/// Is `id` one the web page that shows a Document owns (any case)? Its own ids (`cd`, `cd-…`) and
+/// every `window` property its scripts read that a named element could shadow ([`PAGE_GLOBALS`],
+/// `__cd…`, `__annotary…`). Rendered content never carries one as an `id` or `name`.
+pub fn page_owned_id(id: &str) -> bool {
+    let id = id.trim().to_ascii_lowercase();
+    id == "cd"
+        || id.starts_with("cd-")
+        || id.starts_with("__cd")
+        || id.starts_with("__annotary")
+        || PAGE_GLOBALS.contains(&id.as_str())
+}
+
+/// The `window` properties the page scripts (`server/ui/*.js`) read by name that an element's
+/// `id` could otherwise stand in for, lowercase. `crates/annotary/tests/page_globals.rs` holds
+/// every `window.NAME` in those scripts to this list or to the browser's own unshadowable names.
+pub const PAGE_GLOBALS: &[&str] =
+    &["cdsite", "cdq", "annotaryembed", "addeventlistener", "removeeventlistener", "dispatchevent"];
+
+/// An `id` / `name` as rendered: one in the page's namespace gets an `h-` prefix.
+pub fn own_id(id: &str) -> std::borrow::Cow<'_, str> {
+    if page_owned_id(id) { format!("h-{}", id.trim()).into() } else { id.into() }
+}
+
+/// An `href` as rendered: an in-page link to a prefixed id follows it (see [`own_id`]).
+pub fn own_fragment(href: &str) -> std::borrow::Cow<'_, str> {
+    match href.strip_prefix('#') {
+        Some(f) if page_owned_id(f) => format!("#{}", own_id(f)).into(),
+        _ => href.into(),
+    }
+}
+
+/// The oldest recorded renderer housekeeping counts as current ([`is_current`], its stale count).
+/// The read path is stricter: the server serves stored HTML only after rendering the Version
+/// itself and getting the same bytes, whatever `renderer` says (`server/render.rs::ensure_html`).
 pub const MIN_RENDERER_VERSION: &str = "1.1.1";
 
 /// `render` with a manifest and embeds on — the Document render.
@@ -64,8 +96,9 @@ pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// Whether HTML rendered by `recorded` (a Version's `renderer` field) is still current, i.e.
-/// at least [`MIN_RENDERER_VERSION`]. `None`/garbage ⇒ not current (the server re-renders).
+/// Whether HTML rendered by `recorded` (a Version's `renderer` field) still counts as current for
+/// housekeeping, i.e. at least [`MIN_RENDERER_VERSION`]. `None`/garbage ⇒ not current. The read
+/// path does not use it (`server/render.rs::ensure_html`).
 pub fn is_current(recorded: Option<&str>) -> bool {
     match (recorded.and_then(parse_version), parse_version(MIN_RENDERER_VERSION)) {
         (Some(r), Some(m)) => r >= m,

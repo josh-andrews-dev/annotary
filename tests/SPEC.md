@@ -735,6 +735,39 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S62-01 — uploading a blob the store already has (`put_blob`, `put_blob_expecting`) or reporting it present in `blobs/check` (`lacking_blobs`) restarts its grace period, so the sweep keeps it for a push whose commit is on its way; left alone past the grace period, it goes (story 67)
 - S62-03 — a commit checks that every blob it names is stored inside its own transaction, under the guard the sweep and purge take, and refuses with `blob_missing` when one is gone (story 67)
 
+## Pushed content never runs as the app, and local trust is narrowed
+
+- S56-01 — the server serves only HTML it rendered itself: a Version's stored `html_hash` reaches the Document page, the Version page, Compare and `GET /api/v1/docs/{id}/versions/{n}/html` only when it is byte for byte the server's own render of that Version; any other stored HTML (a different blob, or a `renderer` older or newer than the server's) is replaced by the server's render on first read, with no step for an existing store (story 142)
+- S56-02 — `GET /a/{hash}` keeps pushed bytes off the app origin: every answer carries `X-Content-Type-Options: nosniff` and a sandboxing `Content-Security-Policy` (video, audio and PDF excepted), a recorded type outside the Asset types the CLI records is served as `application/octet-stream` with `Content-Disposition: attachment`, and an HTML site's files are not served there at all (story 121)
+- S56-03 — loopback trust also needs a loopback `Host`: a loopback peer whose `Host` is another name is not signed in (a page ⇒ `303 /login`, no cookie), and neither is one whose `Origin` names another host or is `null`; a request a local proxy forwards keeps its forwarded client whatever its `Host` (story 24)
+- S56-04 — `pull --assets` never writes outside `--out`: an Asset whose ref climbs out with `..`, or whose folder resolves outside `--out` through a symlink, is skipped with a note naming it (story 64)
+- S56-05 — JSON the server embeds in a page escapes every `<`, so a quoted span holding `<!--<script>` leaves the page's own scripts loading (story 117)
+- S56-06 — `config.toml` is created owner-readable only (0600) before any Token is written into it, and a data dir the CLI creates is 0700 (story 27)
+
+## A Document never takes one of the page's ids
+
+- S57-01 — rendered content never carries an `id` or `name` in the page's namespace (`cd` or `cd-…`, any case), a heading's slug included: such an id gets an `h-` prefix, and an in-page link (`#cd-…`) to it gets the same prefix, so links inside the Document still land (story 142)
+- S57-02 — the Document page and a Version page hold exactly one element with each of the page's ids, the page's own; its data block is the page's `<script type="application/json">`, whatever the Document contains (story 117)
+
+## A Document never stands in for one of the page scripts' globals
+
+- S60-01 — rendered content gives an `h-` prefix to any `id` equal to a `window` property the page scripts read (`AnnotaryEmbed`, `cdSite`, `cdq`, `__cd…`, `__annotary…`, the event-target methods, any case), and drops `name` on the elements a browser exposes by name (`img`, `embed`, `object`, `form`, `iframe`), keeping it on links and `details` groups (story 142)
+- S60-02 — every `window.NAME` the page scripts read is either the browser's own (defined on the window or `Window.prototype`) or one rendered content cannot take; a new one fails a test until it is listed (story 117)
+
+## A pull writes only Asset files
+
+- S63-01 — `pull --assets` writes an Asset only when its `ref` has a supported Asset type's extension and no segment starting with `.`; any other (`conftest.py`, `Makefile`, `.cargo/config.toml`) is skipped with the "unusable path" note, so a pull never creates a file tools in the folder load or run on their own (story 64)
+
+## The session cookie is Secure over https
+
+- S58-01 — the `cd_session` cookie carries `Secure` when the browser reached the server over https: a local proxy's `X-Forwarded-Proto: https`, or, when a proxy forwards it without saying which, an https server URL; the cookie that clears it on logout carries it too (story 24)
+- S58-02 — a browser that reaches the plain-http listener directly (loopback or a LAN address, no proxy header) gets a cookie without `Secure`, whatever the server's URL, and so does a request a proxy marks `X-Forwarded-Proto: http` (story 24)
+
+## Loopback trust and raw blobs, narrowed further
+
+- S61-01 — loopback trust ends at any header a proxy or CDN adds (`X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `CDN-Loop`, beside the earlier four), and at a request line whose authority names another host whatever `Host` says (story 24)
+- S61-02 — `GET /api/v1/blobs/{hash}` answers `application/octet-stream` with `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment` (story 121)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -764,10 +797,10 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 21 — `token mint|list|revoke`, `last_used_at`, name/expiry → S01-08, S06-07, S06-08, S12-02
 - 22 — Tokens shown once, hashed, no expiry by default → S01-09, S06-07
 - 23 — optional local password (argon2id) → S06-09, S12-03, S19-01, S19-02, S23-02, S30-01, S30-02, S30-03
-- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01
+- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03, S58-01, S58-02, S61-01
 - 25 — CLI always needs a credential; `login` refuses without a password → S06-11, S06-12
 - 26 — `login` saves a profile (no default profile since 2026-10-21) → S06-12, S06-13
-- 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08
+- 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08, S56-06
 - 28 — exit 3 message (env var, `--profile`, `login`, profiles) → S01-15
 - 29 — exit 4 names the Right + `member grant` hint → S01-07, S06-01, S06-14
 - 30 — Rights = read/comment/action/write per Vault → S02-31, S04-17, S05-13, S06-01, S26-09
@@ -804,7 +837,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 61 — `pull` writes `<name>.md` + `<name>.annotary` → S02-14
 - 62 — `pull --version N` writes N's Name, `base_version: N` → S02-15
 - 63 — `pull` refuses over local edits unless `--force` → S02-16
-- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13
+- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13, S56-04, S63-01
 - 65 — `pull` stdout line + stderr summary → S02-14, S03-13
 - 66 — `delete` soft, `restore` → S02-17
 - 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10, S62-01, S62-03
@@ -857,11 +890,11 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 114 — `wait` without DOC covers every readable Document → S08-09
 - 115 — SSE on the events endpoint → S08-10, S11-07, S25-01
 - 116 — in-app what's new → S08-10, S11-07
-- 117 — Document view: margin cards ≥ 850 px, inline below → S10-01, S10-03, S10-11, S10-12, S28-01, S31-05
+- 117 — Document view: margin cards ≥ 850 px, inline below → S10-01, S10-03, S10-11, S10-12, S28-01, S31-05, S56-05, S57-02, S60-02
 - 118 — narrow header line + overlay, no bottom bar → S10-04, S31-05
 - 119 — select → pill → composer (head only) → S11-01, S27-01, S36-01
 - 120 — media → pill → whole-Asset Thread → S11-02, S27-01, S36-01
-- 121 — Asset links are plain text, open in a new tab → S09-06, S10-07, S11-02
+- 121 — Asset links are plain text, open in a new tab → S09-06, S10-07, S11-02, S56-02, S61-02
 - 122 — refined: frozen quote + `now:` + dotted underline → S10-05
 - 123 — orphaned behind a disclosure, still replyable → S10-05
 - 124 — Version `<select>` + older-Version banner → S10-06, S35-01
@@ -882,7 +915,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 139 — sparse history rule shared by CLI and server → S07-08
 - 140 — YAML/JSONL/minified rejected → S02-25
 - 141 — W3C Web Annotation export = a backlog mapping → S02-33
-- 142 — edge render → viewer-agnostic HTML blob + renderer version → S09-02, S09-03, S09-04, S09-06, S09-07, S09-08, S44-01, S44-02, S44-03, S44-04, S44-05
+- 142 — edge render → viewer-agnostic HTML blob + renderer version → S09-02, S09-03, S09-04, S09-06, S09-07, S09-08, S44-01, S44-02, S44-03, S44-04, S44-05, S56-01, S57-01, S60-01
 - 143 — server fallback renderer + `rerender` → S09-09, S09-10, S09-11
 - 144 — CLI submits `placements[]`, server spot-verifies → S07-06, S07-07, S07-16, S09-08
 - 145 — renderer/diff/sidecar crates build to WASM → S07-15, S09-12

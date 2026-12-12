@@ -62,6 +62,8 @@ fn app_with_password(ts: &TestServer, password: &str) -> axum::Router {
     ))
 }
 
+/// The public name a local proxy forwards, never one of the server's own names.
+const PROXY_HOST: (&str, &str) = ("host", "annotary.example.ts.net");
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
 const JSON: (&str, &str) = ("content-type", "application/json");
 
@@ -270,6 +272,68 @@ fn a_request_a_local_proxy_forwards_is_not_signed_in_as_the_owner() {
     assert!(r.header("set-cookie").is_none());
 }
 
+// spec: S56-03
+#[test]
+fn a_loopback_request_naming_another_host_is_not_signed_in_as_the_owner() {
+    let ts = TestServer::start();
+    let app = no_password_app(&ts);
+    let html = ("accept", "text/html");
+    let local = "127.0.0.1:50000";
+    let own = ts.url.trim_start_matches("http://").to_string();
+    // The server's own names keep loopback trust.
+    for host in [own.as_str(), "localhost:7377", "LOCALHOST", "app.localhost:7377", "[::1]:7377", "127.0.0.2"] {
+        let r = get_from(&app, local, "/", &[html, ("host", host)]);
+        assert_eq!(r.status, 200, "{host}: {}", r.body);
+        assert!(r.header("set-cookie").is_some_and(|c| c.starts_with("cd_session=")), "{host}");
+    }
+    let r = get_from(&app, local, "/", &[html, ("host", "localhost:7377"), ("origin", "http://localhost:7377")]);
+    assert_eq!(r.status, 200);
+    // Any other name could be a DNS name re-pointed at this machine: no session, on any route.
+    for host in
+        ["rebind.example:7377", "rebind.example", "127.0.0.1.example:7377", "localhost.example", "[::1]rebind.example"]
+    {
+        let r = get_from(&app, local, "/", &[html, ("host", host)]);
+        assert_eq!(r.status, 303, "{host}: {}", r.body);
+        assert!(r.header("set-cookie").is_none(), "{host}: no session");
+        let r = get_from(&app, local, "/login?next=/d/abc", &[html, ("host", host)]);
+        assert_eq!(r.status, 200, "{host}");
+        assert!(r.header("set-cookie").is_none(), "{host}: /login signs nobody in");
+        let r = get_from(&app, local, "/api/v1/me", &[("host", host)]);
+        assert_eq!(r.status, 401, "{host}");
+    }
+    // A loopback Host with a foreign or opaque Origin is not trusted either.
+    for origin in ["http://rebind.example:7377", "null"] {
+        let r = get_from(&app, local, "/", &[html, ("host", "localhost:7377"), ("origin", origin)]);
+        assert_eq!(r.status, 303, "{origin}");
+        assert!(r.header("set-cookie").is_none(), "{origin}");
+    }
+}
+
+// spec: S61-01
+#[test]
+fn any_proxy_or_cdn_header_or_a_foreign_request_line_ends_loopback_trust() {
+    let ts = TestServer::start();
+    let app = no_password_app(&ts);
+    let local = "127.0.0.1:50000";
+    let html = ("accept", "text/html");
+    let own = ("host", "localhost:7377");
+    // Each header alone says a proxy or CDN forwarded the request: no session.
+    for h in ["x-forwarded-host", "x-forwarded-proto", "via", "cf-connecting-ip", "true-client-ip", "cdn-loop"] {
+        let r = get_from(&app, local, "/", &[html, own, (h, "1.1 edge")]);
+        assert_eq!(r.status, 303, "{h}: {}", r.body);
+        assert!(r.header("set-cookie").is_none(), "{h}: no session");
+    }
+    // An absolute-form request line naming another host, whatever `Host` says.
+    let r = get_from(&app, local, "http://rebind.example:7377/", &[html, own]);
+    assert_eq!(r.status, 303, "{}", r.body);
+    assert!(r.header("set-cookie").is_none(), "no session");
+    let r = get_from(&app, local, "http://rebind.example:7377/login?next=/", &[html, own]);
+    assert!(r.header("set-cookie").is_none(), "/login signs nobody in");
+    // The same request line naming the server itself is still a browser on this machine.
+    let r = get_from(&app, local, "http://localhost:7377/", &[html, own]);
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
 // spec: S23-02
 #[test]
 fn wrong_passwords_a_local_proxy_forwards_count_per_client_and_for_the_account() {
@@ -282,7 +346,7 @@ fn wrong_passwords_a_local_proxy_forwards_count_per_client_and_for_the_account()
             proxy,
             "POST",
             "/login",
-            &[FORM, ("accept", "text/html"), ("x-forwarded-for", client)],
+            &[FORM, ("accept", "text/html"), ("x-forwarded-for", client), PROXY_HOST],
             format!("password={password}&next=%2F"),
         )
     };
@@ -315,7 +379,7 @@ fn api_login_via(app: &axum::Router, peer: &str, client: &str, password: &str) -
         peer,
         "POST",
         "/api/v1/login",
-        &[JSON, ("x-forwarded-for", client)],
+        &[JSON, ("x-forwarded-for", client), PROXY_HOST],
         json!({ "password": password }).to_string(),
     )
 }
@@ -336,4 +400,116 @@ fn login_next_with_control_char_falls_back_to_root_redirect() {
     let st = resp.status();
     let body = resp.body_mut().read_to_string().unwrap_or_default();
     assert!(st.is_redirection(), "expected redirect for GET /login?next=/d/foo%0abar, got {st}: {body:?}");
+}
+
+fn app_at(ts: &TestServer, url: &str, password: Option<&str>) -> axum::Router {
+    ts.store.set_password(&ts.owner_id, &ts.owner_id, password).unwrap();
+    annotary::server::router(annotary::server::AppState::new(
+        ts.store.clone(),
+        url.into(),
+        "2026-12-12T00:00:00.000Z".into(),
+    ))
+}
+
+fn session_cookie(r: &Resp) -> String {
+    r.headers
+        .iter()
+        .find(|(k, v)| k == "set-cookie" && v.starts_with("cd_session="))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| panic!("no session cookie: {} {:?}", r.status, r.headers))
+}
+
+fn is_secure(cookie: &str) -> bool {
+    cookie.split(';').any(|a| a.trim().eq_ignore_ascii_case("secure"))
+}
+
+// spec: S58-01
+#[test]
+fn the_session_cookie_is_secure_when_the_browser_came_over_https() {
+    let ts = TestServer::start();
+    // The server's URL is https and a local proxy forwards the browser.
+    let app = app_at(&ts, "https://annotary.example.ts.net", Some("pw-12345678"));
+    let via_proxy = [FORM, ("accept", "text/html"), ("x-forwarded-for", "192.0.2.9"), PROXY_HOST];
+    let r = call(&app, "127.0.0.1:50000", "POST", "/login", &via_proxy, "password=pw-12345678&next=%2F");
+    assert_eq!(r.status, 303, "{}", r.body);
+    let cookie = session_cookie(&r);
+    assert!(is_secure(&cookie), "{cookie}");
+    let token = cookie.split(';').next().unwrap().to_string();
+    let r = call(
+        &app,
+        "127.0.0.1:50000",
+        "POST",
+        "/logout",
+        &[
+            ("cookie", &token),
+            ("x-forwarded-for", "192.0.2.9"),
+            PROXY_HOST,
+            ("origin", "https://annotary.example.ts.net"),
+        ],
+        "",
+    );
+    assert!(is_secure(&session_cookie(&r)), "the clearing cookie matches: {:?}", r.headers);
+
+    // An http URL, but the proxy says the browser used https.
+    let app = app_at(&ts, "http://127.0.0.1:7777", Some("pw-12345678"));
+    let https =
+        [FORM, ("accept", "text/html"), ("x-forwarded-for", "192.0.2.9"), ("x-forwarded-proto", "https"), PROXY_HOST];
+    let r = call(&app, "127.0.0.1:50000", "POST", "/login", &https, "password=pw-12345678&next=%2F");
+    assert!(is_secure(&session_cookie(&r)), "{:?}", r.headers);
+}
+
+// spec: S58-01
+#[test]
+fn a_proxy_in_front_of_a_server_with_an_https_public_url_gets_a_secure_cookie() {
+    let ts = TestServer::start();
+    // What `serve --url https://…` behind a TLS proxy looks like: `st.url` is the http listener,
+    // the https name is the public URL, and the proxy passes `Host: 127.0.0.1:port` upstream.
+    ts.store.set_public_url(None, Some("https://annotary.example.com")).unwrap();
+    let app = app_at(&ts, "http://127.0.0.1:7777", Some("pw-12345678"));
+    let headers = [FORM, ("accept", "text/html"), ("x-forwarded-for", "192.0.2.9"), ("host", "127.0.0.1:7777")];
+    let r = call(&app, "127.0.0.1:50000", "POST", "/login", &headers, "password=pw-12345678&next=%2F");
+    assert!(is_secure(&session_cookie(&r)), "{:?}", r.headers);
+    // `Forwarded: proto=` speaks as `X-Forwarded-Proto` does.
+    let app = app_at(&ts, "http://127.0.0.1:7777", Some("pw-12345678"));
+    let headers = [FORM, ("accept", "text/html"), ("forwarded", "for=192.0.2.9;proto=http"), PROXY_HOST];
+    let r = call(&app, "127.0.0.1:50000", "POST", "/login", &headers, "password=pw-12345678&next=%2F");
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+    // A browser on this machine, straight to the listener, still gets a cookie it can use.
+    let app = app_at(&ts, "http://127.0.0.1:7777", None);
+    let r = get_from(&app, "127.0.0.1:50000", "/", &[("accept", "text/html"), ("host", "127.0.0.1:7777")]);
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+}
+
+// spec: S58-02
+#[test]
+fn plain_http_loopback_keeps_a_cookie_without_secure() {
+    let ts = TestServer::start();
+    let own = ts.url.trim_start_matches("http://").to_string();
+    // No password: a loopback browser is signed in as the owner over plain http.
+    let app = app_at(&ts, &ts.url, None);
+    let r = get_from(&app, "127.0.0.1:50000", "/", &[("accept", "text/html"), ("host", &own)]);
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+    // Even with an https URL configured, a browser on plain-http loopback gets a cookie it can use.
+    let app = app_at(&ts, "https://annotary.example.ts.net", None);
+    let r = get_from(&app, "127.0.0.1:50000", "/", &[("accept", "text/html"), ("host", "localhost:7777")]);
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+    // A proxy that says plain http is believed too.
+    let app = app_at(&ts, "https://annotary.example.ts.net", Some("pw-12345678"));
+    let http =
+        [FORM, ("accept", "text/html"), ("x-forwarded-for", "192.0.2.9"), ("x-forwarded-proto", "http"), PROXY_HOST];
+    let r = call(&app, "127.0.0.1:50000", "POST", "/login", &http, "password=pw-12345678&next=%2F");
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
+}
+
+// spec: S58-02
+#[test]
+fn a_direct_plain_http_request_by_lan_address_gets_a_cookie_without_secure() {
+    // The listener speaks plain http, so a request with no proxy header came over http, whatever
+    // the server's URL or public URL says; a `Secure` cookie would be dropped and sign-in fail.
+    let ts = TestServer::start();
+    ts.store.set_public_url(None, Some("https://annotary.example.com")).unwrap();
+    let app = app_at(&ts, "https://annotary.example.ts.net", Some("pw-12345678"));
+    let direct = [FORM, ("accept", "text/html"), ("host", "192.0.2.5:7777")];
+    let r = call(&app, "192.0.2.20:50000", "POST", "/login", &direct, "password=pw-12345678&next=%2F");
+    assert!(!is_secure(&session_cookie(&r)), "{:?}", r.headers);
 }

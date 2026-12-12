@@ -555,6 +555,9 @@ fn emit_tag(tag: &OpenTag, policy: &Policy, manifest: &Manifest<'_>, out: &mut S
         if attrs.iter().any(|(n, _)| n == an) {
             continue; // first occurrence wins
         }
+        if an == "name" && matches!(name, "img" | "embed" | "object" | "form" | "iframe") {
+            continue; // these become `document` / `window` properties by name (`details` groups stay)
+        }
         let mut value = a.value.clone();
         if policy.urls
             && let Some(media) = url_attr(name, an)
@@ -578,6 +581,13 @@ fn emit_tag(tag: &OpenTag, policy: &Policy, manifest: &Manifest<'_>, out: &mut S
                         continue;
                     }
                 }
+            }
+        }
+        if let Some(v) = value.as_deref() {
+            match an {
+                "id" | "name" => value = Some(crate::own_id(v).into_owned()),
+                "href" => value = Some(crate::own_fragment(v).into_owned()),
+                _ => {}
             }
         }
         attrs.push((an.to_string(), value));

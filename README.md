@@ -153,7 +153,7 @@ To use the CLI from another machine, install it there and run `annotary login -p
 - **Who a Member is, is not a security boundary on one machine.** Profiles and their Tokens are in
   `~/.annotary/config.toml`, readable by anything running as you, including an agent. Profiles stop mistakes
   (an agent posting as you), not a hostile process. For real separation, run the agent as another user or on another machine.
-- **Browser sessions** use an `HttpOnly`, `SameSite=Lax` cookie, and requests from another site that would change something are refused.
+- **Browser sessions** use an `HttpOnly`, `SameSite=Lax` cookie, also marked `Secure` when reached over HTTPS (direct plain-HTTP connections omit it), and cross-site requests that make changes are refused.
 
 Report a vulnerability privately: see [SECURITY.md](https://github.com/josh-andrews-dev/annotary/blob/main/SECURITY.md).
 
