@@ -194,6 +194,47 @@ fn pull_assets_never_writes_outside_the_out_folder() {
     assert_eq!(std::fs::read(out_dir.join("sub/ok.txt")).unwrap(), inner);
 }
 
+// spec: S63-01
+#[test]
+fn pull_assets_writes_only_supported_names_without_dot_folders() {
+    let ts = TestServer::start();
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let (_, writer) = ts.add_member("pat");
+    let md = b"# Tools\n";
+    let code = b"print(1)\n";
+    let png = fixture("a.png");
+    for b in [&md[..], &code[..], &png[..]] {
+        let (s, body) = put_blob(&ts, &writer, b);
+        assert!(s == 200 || s == 201, "{s} {body}");
+    }
+    // Names tools in a folder load or run on their own, beside one ordinary image.
+    let manifest = serde_json::json!([
+        { "ref": "conftest.py", "hash": sha256_hex(code), "type": "text/plain" },
+        { "ref": ".cargo/config.toml", "hash": sha256_hex(code), "type": "text/plain" },
+        { "ref": "Makefile", "hash": sha256_hex(code), "type": "text/plain" },
+        { "ref": "docs/.hidden.png", "hash": sha256_hex(&png), "type": "image/png" },
+        { "ref": "img/a.png", "hash": sha256_hex(&png), "type": "image/png" },
+    ]);
+    let (s, doc) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &serde_json::json!({ "vault": "notes", "name": "tools", "md_hash": sha256_hex(md), "manifest": manifest }),
+    );
+    assert_eq!(s, 201, "{doc}");
+    let out = run(&ts, home.path(), root, &ts.owner_token, &["pull", "tools", "--assets"]);
+    let (_, se) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{se}");
+    for planted in ["conftest.py", ".cargo/config.toml", "Makefile", "docs/.hidden.png"] {
+        assert!(se.contains(&format!("note: asset {planted} has an unusable path — not written")), "{planted}: {se}");
+        assert!(!root.join(planted).exists(), "{planted} was written");
+    }
+    assert!(!root.join(".cargo").exists());
+    assert_eq!(std::fs::read(root.join("img/a.png")).unwrap(), png);
+    assert!(se.contains("1 written, 0 unchanged"), "{se}");
+}
+
 fn put_blob(ts: &TestServer, token: &str, bytes: &[u8]) -> (u16, serde_json::Value) {
     let res = ureq::put(format!("{}/api/v1/blobs/{}", ts.url, sha256_hex(bytes)))
         .header("Authorization", format!("Bearer {token}"))

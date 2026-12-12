@@ -745,6 +745,10 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S60-01 — rendered content gives an `h-` prefix to any `id` equal to a `window` property the page scripts read (`AnnotaryEmbed`, `cdSite`, `cdq`, `__cd…`, `__annotary…`, the event-target methods, any case), and drops `name` on the elements a browser exposes by name (`img`, `embed`, `object`, `form`, `iframe`), keeping it on links and `details` groups (story 142)
 - S60-02 — every `window.NAME` the page scripts read is either the browser's own (defined on the window or `Window.prototype`) or one rendered content cannot take; a new one fails a test until it is listed (story 117)
 
+## A pull writes only Asset files
+
+- S63-01 — `pull --assets` writes an Asset only when its `ref` has a supported Asset type's extension and no segment starting with `.`; any other (`conftest.py`, `Makefile`, `.cargo/config.toml`) is skipped with the "unusable path" note, so a pull never creates a file tools in the folder load or run on their own (story 64)
+
 ## The session cookie is Secure over https
 
 - S58-01 — the `cd_session` cookie carries `Secure` when the browser reached the server over https: a local proxy's `X-Forwarded-Proto: https`, or, when a proxy forwards it without saying which, an https server URL; the cookie that clears it on logout carries it too (story 24)
@@ -824,7 +828,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 61 — `pull` writes `<name>.md` + `<name>.annotary` → S02-14
 - 62 — `pull --version N` writes N's Name, `base_version: N` → S02-15
 - 63 — `pull` refuses over local edits unless `--force` → S02-16
-- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13, S56-04
+- 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13, S56-04, S63-01
 - 65 — `pull` stdout line + stderr summary → S02-14, S03-13
 - 66 — `delete` soft, `restore` → S02-17
 - 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10
