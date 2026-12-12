@@ -33,9 +33,10 @@ impl Store {
         let vaults = serde_json::to_string(vault_ids).unwrap_or_else(|_| "[]".into());
         let conn = self.conn();
         let mut stmt = conn.prepare(
+            // A site's files are served only from the sandbox origin (ADR 0003), never here.
             "SELECT v.manifest FROM versions v JOIN documents d ON d.id = v.doc_id \
-             WHERE d.vault_id IN (SELECT value FROM json_each(?2)) AND instr(v.manifest, ?1) > 0 \
-             ORDER BY v.at DESC LIMIT 50",
+             WHERE d.kind != 'site' AND d.vault_id IN (SELECT value FROM json_each(?2)) \
+             AND instr(v.manifest, ?1) > 0 ORDER BY v.at DESC LIMIT 50",
         )?;
         let rows = stmt.query_map(params![hash, vaults], |r| r.get::<_, String>(0))?;
         for row in rows {

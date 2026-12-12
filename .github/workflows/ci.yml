@@ -1,5 +1,5 @@
-# Rendered from the repo-standard template; never edited in this repo. The job name `ci` is the
-# required status check in the repo's ruleset, so it is fixed and has no path filters. It runs
+# Rendered from the repo-standard template; never edited in this repo. The job name `ci` is a
+# status check the repo's ruleset can require, so it is fixed and has no path filters. It runs
 # on a GitHub-hosted runner: the repo is public, and a self-hosted runner registered to it would
 # run a fork's pull request code on a home machine.
 name: ci
@@ -28,9 +28,18 @@ jobs:
       GITLEAKS_PLATFORM: linux_x64
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     steps:
+      # A workspace the v0.18.0 surfaces workflow checked out sparse keeps core.sparseCheckout in
+      # .git/config, which actions/checkout's `sparse-checkout disable` does not clear (RS-58, RS-61).
+      - name: clear a sparse checkout left in this workspace
+        run: |
+          if [ -d .git ]; then
+            git config --local --unset-all core.sparseCheckout || true
+            git config --local --unset-all core.sparseCheckoutCone || true
+            rm -f .git/info/sparse-checkout
+          fi
       # Full history for gitleaks' scan; on the runner's persistent workspace the fetch only adds
       # new commits (about a second, measured 2026-10-18).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       # The title becomes the squash-merge subject on main; the commit-msg hook checks it with

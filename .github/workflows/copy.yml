@@ -1,5 +1,5 @@
 # Rendered from the repo-standard template; never edited in this repo. The job name `copy` is a
-# required status check in the repo's ruleset: a pull request merges only once its body has a
+# status check the repo's ruleset can require; it passes only once the pull request body has a
 # `## Copy` section saying how its user-facing text was written, or `None`. `None` fails when the change adds
 # lines to a product-text path (L22's product text: string catalogs, store listings, email, spoken
 # prompts, site pages, release notes, public docs); text inside code is not seen by path, so the
@@ -50,8 +50,8 @@ jobs:
           BODY: ${{ github.event.pull_request.body }}
         run: |
           # Lower case, matched against the lower-cased path; [.] for a dot, since awk -v reads backslashes.
-          product='(^|/)(locales?|i18n|l10n|translations)/.*[.](json|ya?ml|toml|properties|ftl|strings|po|pot|arb|xliff|xlf|txt|md)$|(^|/)emails?/.*[.](html?|mjml|txt|md|mdx|hbs|njk|liquid|mustache|j2|jinja|erb|jsx|tsx)$|(^|/)(speech|spoken)/.*[.](txt|ssml|json|ya?ml|md)$|(^|/)fastlane/metadata/|[.](strings|stringsdict|xcstrings|arb|po|pot|xliff|xlf|storyboard|xib|mjml|ssml)$|(^|/)strings[.]xml$|(^|/)(release[-_ ]?notes|changelog|whats[-_]?new)([-_ .][^/]*)?[.](md|mdx|txt|html?|rst)$|(^|/)(release[-_ ]?notes|changelog|whats[-_]?new)$|^(site|website|docs-site)/.*[.](md|mdx|html?|txt)$|(^|/)public/.*[.](md|mdx|html?|txt)$|(^|/)templates/.*[.](html?|j2|jinja|njk|hbs|liquid|mustache|erb)$|^(readme|contributing|security)[.]md$|^docs/.*[.]mdx?$'
-          excluded='(^|/)(node_modules|vendor|vendored|third_party|pods|tests?|fixtures)/|^docs/(archive|plans)/|^docs/decisions[.]md$'
+          product='(^|/)(locales?|i18n|l10n|translations)/.*[.](json|ya?ml|toml|properties|ftl|strings|po|pot|arb|xliff|xlf|txt|md)$|(^|/)emails?/.*[.](html?|mjml|txt|md|mdx|hbs|njk|liquid|mustache|j2|jinja|erb|jsx|tsx)$|(^|/)(speech|spoken)/.*[.](txt|ssml|json|ya?ml|md)$|(^|/)fastlane/metadata/|[.](strings|stringsdict|xcstrings|arb|po|pot|xliff|xlf|storyboard|xib|mjml|ssml)$|(^|/)strings[.]xml$|(^|/)(release[-_ ]?notes|changelog|whats[-_]?new)([-_ .][^/]*)?[.](md|mdx|txt|html?|rst)$|(^|/)(release[-_ ]?notes|changelog|whats[-_]?new)$|^(site|website|docs-site)/.*[.](md|mdx|html?|txt)$|(^|/)(public|static)/.*[.](md|mdx|html?|txt)$|(^|/)templates/.*[.](html?|j2|jinja|njk|hbs|liquid|mustache|erb)$|^(readme|contributing|security)[.]md$|^docs/.*[.]mdx?$'
+          excluded='(^|/)(node_modules|vendor|vendored|third_party|pods|tests?|fixtures)/|^docs/(archive|plans|dev)/|^docs/decisions[.]md$'
           printf '%s\n' "$BODY" | tr -d '\r' > "$RUNNER_TEMP/body"
           verdict=$(awk '
             function indent(s,   n) { n = 0; while (substr(s, n + 1, 1) == " ") n++; return n }
@@ -115,7 +115,8 @@ jobs:
             END {
               if (deferred || first ~ /^(copy[ \t]*:[ \t]*)?deferred([^a-z0-9]|$)/) print "deferred"
               else if (!found) print "missing"
-              else if (first ~ /^none([^a-z0-9]|$)/) print "none"
+              # any common way to say "none" is None, so it meets the product-text check
+              else if (first ~ /^(none|n\/a|na|no|nope|nothing|not applicable)([^a-z0-9]|$)/ || first !~ /[a-z0-9]/) print "none"
               else print "filled"
             }
           ' "$RUNNER_TEMP/body")

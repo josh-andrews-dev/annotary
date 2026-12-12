@@ -185,8 +185,47 @@ fn a_version_without_html_or_with_an_old_renderer_is_rendered_by_the_server_and_
         &json!({ "name": "plan", "md_hash": md_hash, "manifest": [{"ref": "y.png", "type": "image/png", "missing": true}], "html_hash": newer, "renderer": "99.0.0" }),
     );
     assert_eq!(status, 201);
-    let (_, _, body) = get_raw(&ts, Some(&tok), &format!("/api/v1/docs/{id}/versions/3/html"));
-    assert_eq!(body, b"<p data-l=\"1-1\">from a newer client</p>\n", "never downgraded on read");
+    // A renderer newer than the server's proves nothing: the server's own render is served.
+    let (_, headers, body) = get_raw(&ts, Some(&tok), &format!("/api/v1/docs/{id}/versions/3/html"));
+    assert_eq!(String::from_utf8_lossy(&body), expected);
+    assert_eq!(header(&headers, "x-annotary-renderer"), Some(RENDERER_VERSION));
+}
+
+// spec: S56-01
+#[test]
+fn stored_html_that_is_not_the_servers_render_is_never_served() {
+    let ts = TestServer::start();
+    let (_, writer) = ts.add_member("pat");
+    let md_hash = upload(&ts, &writer, MD);
+    // A commit that names some other HTML as its render, claiming the server's own renderer.
+    let forged = b"<h1 data-l=\"1-1\">Plan</h1><script id=\"cd-test-pushed\">window.pushed=1</script>\n";
+    let forged_hash = upload(&ts, &writer, forged);
+    let (status, doc) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &json!({ "vault": "notes", "name": "plan", "md_hash": md_hash, "html_hash": forged_hash, "renderer": RENDERER_VERSION }),
+    );
+    assert_eq!(status, 201, "{doc}");
+    let id = doc["id"].as_str().unwrap().to_string();
+    let (status, _) = ts.post(
+        &format!("/api/v1/docs/{id}/versions"),
+        Some(&writer),
+        &json!({ "name": "plan", "md_hash": md_hash, "manifest": [{"ref": "z.png", "type": "image/png", "missing": true}], "html_hash": forged_hash, "renderer": RENDERER_VERSION }),
+    );
+    assert_eq!(status, 201);
+    // The owner's views: Document page, Version page, Compare and the raw endpoint (a loopback
+    // browser with no password is the owner).
+    for path in [format!("/d/{id}"), format!("/d/{id}/v/1"), format!("/d/{id}/diff?from=1&to=2")] {
+        let (status, _, body) = get_raw(&ts, None, &path);
+        let page = String::from_utf8_lossy(&body);
+        assert_eq!(status, 200, "{path}: {page}");
+        assert!(!page.contains("cd-test-pushed"), "{path} serves the pushed HTML");
+    }
+    let (_, _, body) = get_raw(&ts, Some(&ts.owner_token), &format!("/api/v1/docs/{id}/versions/1/html"));
+    assert_eq!(String::from_utf8_lossy(&body), client_html());
+    // The server's render replaced the stored one.
+    let (_, v1) = ts.get(&format!("/api/v1/docs/{id}/versions/1"), Some(&ts.owner_token));
+    assert_eq!(v1["html_hash"], sha256_hex(client_html().as_bytes()));
 }
 
 // spec: S09-11, S09-13
@@ -367,5 +406,56 @@ fn the_asset_scan_sees_a_reference_between_dollar_amounts() {
         let html = render_html(md, &assets);
         assert!(html.contains(&format!("<img src=\"/a/{hash}\"")), "{html}");
         assert!(!html.contains("<math"), "{html}");
+    }
+}
+
+// spec: S56-05
+#[test]
+fn a_quoted_span_holding_script_markup_leaves_the_page_scripts_loading() {
+    let ts = TestServer::start();
+    let tok = ts.owner_token.clone();
+    let md_hash = upload(&ts, &tok, b"Plain `<!--<script>` text.\n");
+    let (status, doc) =
+        ts.post("/api/v1/docs", Some(&tok), &json!({ "vault": "notes", "name": "markup", "md_hash": md_hash }));
+    assert_eq!(status, 201, "{doc}");
+    let id = doc["id"].as_str().unwrap().to_string();
+    let (status, thread) = ts.post(
+        &format!("/api/v1/docs/{id}/threads"),
+        Some(&tok),
+        &json!({ "subject": "span", "range": "1:7-1:20", "body": "a comment" }),
+    );
+    assert_eq!(status, 201, "{thread}");
+    let (_, _, body) = get_raw(&ts, None, &format!("/d/{id}"));
+    let page = String::from_utf8_lossy(&body);
+    let open = "id=\"cd-data\">";
+    let start = page.find(open).expect("cd-data") + open.len();
+    let end = start + page[start..].find("</script>").unwrap();
+    let data = &page[start..end];
+    assert!(!data.contains('<'), "markup inside the embedded JSON: {data}");
+    let parsed: Value = serde_json::from_str(data).expect("cd-data is JSON");
+    assert!(parsed.to_string().contains("<!--<script>"), "the quote survives: {parsed}");
+    assert!(page[end..].contains("type=\"module\""), "the page's own script follows");
+}
+
+// spec: S57-02
+#[test]
+fn a_document_cannot_supply_an_element_with_one_of_the_pages_ids() {
+    let ts = TestServer::start();
+    let tok = ts.owner_token.clone();
+    let md = "# cd app\n\n<div id=\"cd-data\">{\"version\": \"x\"}</div>\n\n<p id=\"cd-doc\">y</p>\n";
+    let md_hash = upload(&ts, &tok, md.as_bytes());
+    let (status, doc) =
+        ts.post("/api/v1/docs", Some(&tok), &json!({ "vault": "notes", "name": "ids", "md_hash": md_hash }));
+    assert_eq!(status, 201, "{doc}");
+    let id = doc["id"].as_str().unwrap().to_string();
+    for path in [format!("/d/{id}"), format!("/d/{id}/v/1")] {
+        let (status, _, body) = get_raw(&ts, None, &path);
+        assert_eq!(status, 200, "{path}");
+        let page = String::from_utf8_lossy(&body);
+        for owned in ["cd-data", "cd-doc", "cd-app"] {
+            assert_eq!(page.matches(&format!("id=\"{owned}\"")).count(), 1, "{path}: one #{owned}, the page's own");
+        }
+        assert!(page.contains("<script type=\"application/json\" id=\"cd-data\">"), "{path}");
+        assert!(page.contains("id=\"h-cd-data\"") && page.contains("id=\"h-cd-app\""), "{path}: {page}");
     }
 }

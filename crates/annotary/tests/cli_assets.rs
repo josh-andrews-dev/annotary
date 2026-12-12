@@ -97,12 +97,20 @@ fn parent_relative_references_round_trip_and_pull_assets_of_an_older_version() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
     assert!(text(&out).0.contains("\tv2"), "{}", text(&out).0);
 
-    // Pull v2 with assets into a fresh tree: `../shared/logo.png` lands beside `dl/docs`.
+    // Pull v2 with assets into a fresh tree: `../shared/logo.png` would land outside `--out`, so
+    // it is not written (the push-back below needs it, so the test puts it there itself).
     let dl = root.join("dl/docs");
     std::fs::create_dir_all(&dl).unwrap();
     let out = run(&ts, home.path(), root, &ts.owner_token, &["pull", "plan", "--out", "dl/docs", "--assets"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
-    assert_eq!(text(&out).1.trim(), "pull: 0 threads, 3 assets; 3 written, 0 unchanged");
+    assert_eq!(
+        text(&out).1.trim(),
+        "note: asset ../shared/logo.png has an unusable path — not written\n\
+         pull: 0 threads, 3 assets; 2 written, 0 unchanged"
+    );
+    assert!(!root.join("dl/shared").exists());
+    std::fs::create_dir_all(root.join("dl/shared")).unwrap();
+    std::fs::copy(root.join("shared/logo.png"), root.join("dl/shared/logo.png")).unwrap();
     assert_eq!(std::fs::read(root.join("dl/shared/logo.png")).unwrap(), fixture("a.png"));
     assert_eq!(std::fs::read(root.join("dl/docs/sub/pic.gif")).unwrap(), fixture("b.png"));
     assert!(root.join("dl/docs/sub/notes.md").is_file());
@@ -129,10 +137,116 @@ fn parent_relative_references_round_trip_and_pull_assets_of_an_older_version() {
         &["pull", "plan", "--version", "1", "--out", "dl/docs", "--assets", "--force"],
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
-    assert!(text(&out).1.contains("3 assets; 1 written, 2 unchanged"), "{}", text(&out).1);
+    assert!(text(&out).1.contains("3 assets; 1 written, 1 unchanged"), "{}", text(&out).1);
     assert_eq!(std::fs::read(root.join("dl/docs/sub/pic.gif")).unwrap(), fixture("a.gif"));
     let sc = std::fs::read_to_string(root.join("dl/docs/plan.annotary")).unwrap();
     assert!(sc.contains("\"base_version\": 1"));
+}
+
+// spec: S56-04
+#[test]
+fn pull_assets_never_writes_outside_the_out_folder() {
+    let ts = TestServer::start();
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    // Another Member commits a manifest whose refs climb out of the Document's folder.
+    let (_, writer) = ts.add_member("pat");
+    let md = b"# Field notes\n";
+    let payload = b"planted\n";
+    let inner = b"inside\n";
+    for b in [&md[..], &payload[..], &inner[..]] {
+        let (s, body) = put_blob(&ts, &writer, b);
+        assert!(s == 200 || s == 201, "{s} {body}");
+    }
+    let manifest = serde_json::json!([
+        { "ref": "../../planted/notes.txt", "hash": sha256_hex(payload), "type": "text/plain" },
+        { "ref": "link/notes.txt", "hash": sha256_hex(payload), "type": "text/plain" },
+        { "ref": "sub/ok.txt", "hash": sha256_hex(inner), "type": "text/plain" },
+        { "ref": "gone/deep/notes.txt", "hash": sha256_hex(payload), "type": "text/plain" },
+    ]);
+    let (s, doc) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &serde_json::json!({ "vault": "notes", "name": "field-notes", "md_hash": sha256_hex(md), "manifest": manifest }),
+    );
+    assert_eq!(s, 201, "{doc}");
+    let out_dir = root.join("work/review");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("elsewhere"), out_dir.join("link")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("missing"), out_dir.join("gone")).unwrap();
+    let out =
+        run(&ts, home.path(), root, &ts.owner_token, &["pull", "field-notes", "--out", "work/review", "--assets"]);
+    let (_, se) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{se}");
+    assert!(se.contains("note: asset ../../planted/notes.txt has an unusable path — not written"), "{se}");
+    assert!(!root.join("planted").exists(), "nothing above --out");
+    if cfg!(unix) {
+        assert!(se.contains("note: asset link/notes.txt has an unusable path — not written"), "{se}");
+        assert!(!root.join("elsewhere/notes.txt").exists(), "nothing through a symlink");
+        assert!(se.contains("note: asset gone/deep/notes.txt has an unusable path — not written"), "{se}");
+        assert!(!root.join("missing").exists(), "nothing through a dangling symlink");
+        assert!(se.contains("1 written, 0 unchanged"), "{se}");
+    }
+    assert_eq!(std::fs::read(out_dir.join("sub/ok.txt")).unwrap(), inner);
+}
+
+// spec: S63-01
+#[test]
+fn pull_assets_writes_only_supported_names_without_dot_folders() {
+    let ts = TestServer::start();
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let (_, writer) = ts.add_member("pat");
+    let md = b"# Tools\n";
+    let code = b"print(1)\n";
+    let png = fixture("a.png");
+    for b in [&md[..], &code[..], &png[..]] {
+        let (s, body) = put_blob(&ts, &writer, b);
+        assert!(s == 200 || s == 201, "{s} {body}");
+    }
+    // Names tools in a folder load or run on their own, beside one ordinary image.
+    let manifest = serde_json::json!([
+        { "ref": "conftest.py", "hash": sha256_hex(code), "type": "text/plain" },
+        { "ref": ".cargo/config.toml", "hash": sha256_hex(code), "type": "text/plain" },
+        { "ref": "Makefile", "hash": sha256_hex(code), "type": "text/plain" },
+        { "ref": "docs/.hidden.png", "hash": sha256_hex(&png), "type": "image/png" },
+        { "ref": "img/a.png", "hash": sha256_hex(&png), "type": "image/png" },
+    ]);
+    let (s, doc) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &serde_json::json!({ "vault": "notes", "name": "tools", "md_hash": sha256_hex(md), "manifest": manifest }),
+    );
+    assert_eq!(s, 201, "{doc}");
+    let out = run(&ts, home.path(), root, &ts.owner_token, &["pull", "tools", "--assets"]);
+    let (_, se) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{se}");
+    for planted in ["conftest.py", ".cargo/config.toml", "Makefile", "docs/.hidden.png"] {
+        assert!(se.contains(&format!("note: asset {planted} has an unusable path — not written")), "{planted}: {se}");
+        assert!(!root.join(planted).exists(), "{planted} was written");
+    }
+    assert!(!root.join(".cargo").exists());
+    assert_eq!(std::fs::read(root.join("img/a.png")).unwrap(), png);
+    assert!(se.contains("1 written, 0 unchanged"), "{se}");
+}
+
+fn put_blob(ts: &TestServer, token: &str, bytes: &[u8]) -> (u16, serde_json::Value) {
+    let res = ureq::put(format!("{}/api/v1/blobs/{}", ts.url, sha256_hex(bytes)))
+        .header("Authorization", format!("Bearer {token}"))
+        .content_type("application/octet-stream")
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .send(bytes)
+        .unwrap();
+    let status = res.status().as_u16();
+    let text = res.into_body().read_to_string().unwrap_or_default();
+    (status, serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
 }
 
 // spec: S03-08, S03-07, S03-12 — needs a HEIC decoder (macOS `sips` / ImageMagick); skipped elsewhere.

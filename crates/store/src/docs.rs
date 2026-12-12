@@ -140,6 +140,10 @@ pub fn identity_of(md_hash: &str, manifest: &serde_json::Value) -> String {
     version_hash(md_hash, pairs.iter().map(|(r, h)| (r.as_str(), h.as_deref())))
 }
 
+/// How long the sweep keeps an unreferenced blob after it was last uploaded or reported present:
+/// a push's commit may still be on its way.
+pub const BLOB_GRACE: Duration = Duration::from_secs(3600);
+
 /// Every blob hash a Version row references: its Markdown, each manifest entry's `hash` and
 /// `derivative` (ticket 03), and its rendered `html_hash` (ticket 09). Extend here only.
 pub fn version_blob_refs(md_hash: &str, manifest: &serde_json::Value, html_hash: Option<&str>) -> Vec<String> {
@@ -271,15 +275,25 @@ impl Store {
 
     /// Store a blob (any content). Serialized with purge/GC through the store mutex so an
     /// uploaded-but-not-yet-committed blob is never swept from under a push.
+    /// A blob that was already there is touched, so the sweep's grace period starts again for
+    /// the push that uploaded it.
     pub fn put_blob(&self, bytes: &[u8]) -> Result<(String, bool)> {
         let _guard = self.conn();
-        self.blobs.put(bytes)
+        let (hash, created) = self.blobs.put(bytes)?;
+        if !created {
+            self.blobs.touch(&hash)?;
+        }
+        Ok((hash, created))
     }
 
-    /// Store a blob only if it hashes to `expected`.
+    /// Store a blob only if it hashes to `expected` (touched when already there, as `put_blob`).
     pub fn put_blob_expecting(&self, expected: &str, bytes: &[u8]) -> Result<(String, bool)> {
         let _guard = self.conn();
-        self.blobs.put_expecting(expected, bytes)
+        let (hash, created) = self.blobs.put_expecting(expected, bytes)?;
+        if !created {
+            self.blobs.touch(&hash)?;
+        }
+        Ok((hash, created))
     }
 
     pub fn has_blob(&self, hash: &str) -> bool {
@@ -290,9 +304,32 @@ impl Store {
         self.blobs.read(hash)
     }
 
-    /// Of `hashes`, the ones the store does not have (phase 1 of the two-phase push).
+    /// Of `hashes`, the ones the store does not have (phase 1 of the two-phase push). The ones it
+    /// has are touched: the pusher will not upload them, and its commit is still on its way.
     pub fn lacking_blobs(&self, hashes: &[String]) -> Vec<String> {
-        hashes.iter().filter(|h| !self.blobs.has(h)).cloned().collect()
+        let _guard = self.conn();
+        hashes
+            .iter()
+            .filter(|h| {
+                let has = self.blobs.has(h);
+                if has {
+                    let _ = self.blobs.touch(h); // best effort: a failed touch only shortens the grace
+                }
+                !has
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Every blob `input` names is stored. Called inside the commit's transaction, under the
+    /// store guard the sweep and purge also take, so none can be removed before the commit.
+    fn blobs_present(&self, input: &PushInput) -> Result<()> {
+        for h in version_blob_refs(&input.md_hash, &input.manifest, input.html_hash.as_deref()) {
+            if !self.blobs.has(&h) {
+                return Err(StoreError::BlobMissing(h));
+            }
+        }
+        Ok(())
     }
 
     // ---------------------------------------------------------------- vaults
@@ -336,6 +373,8 @@ impl Store {
             input.questions = Some(annotary_renderer::questions::to_json(&found.questions));
         }
         let id = self.tx(|tx| {
+            fail::fail_point!("docs.before_commit_tx"); // inside the guard, as a sweep would be
+            self.blobs_present(&input)?;
             let vault: Option<String> =
                 tx.query_row("SELECT name FROM vaults WHERE id = ?1", [vault_id], |r| r.get(0)).optional()?;
             let Some(vault_name) = vault else {
@@ -397,6 +436,8 @@ impl Store {
         let hash = identity_of(&input.md_hash, &input.manifest);
         let site = input.kind == DocKind::Site;
         let (number, already, head_moved, discarded, reanchored) = self.tx(|tx| {
+            fail::fail_point!("docs.before_commit_tx"); // inside the guard, as a sweep would be
+            self.blobs_present(&input)?;
             let row: Option<(Option<String>, String)> = tx
                 .query_row("SELECT deleted_at, kind FROM documents WHERE id = ?1", [doc_id], |r| {
                     Ok((r.get(0)?, r.get(1)?))
@@ -841,6 +882,13 @@ mod tests {
         PushInput::new(name, h)
     }
 
+    /// Set a blob's file back two hours, past `BLOB_GRACE`: an upload from earlier.
+    fn age(store: &Store, hash: &str) {
+        let two_hours_ago = std::time::SystemTime::now() - Duration::from_secs(7200);
+        let f = std::fs::File::options().write(true).open(store.blobs().path(hash)).unwrap();
+        f.set_modified(two_hours_ago).unwrap();
+    }
+
     /// Wait until `crate::time::now()` is past `since`, so the next mutation's millisecond
     /// timestamp is strictly greater (two operations can share a millisecond).
     fn after_millisecond(since: &str) {
@@ -1074,6 +1122,41 @@ mod tests {
         expect.sort();
         assert_eq!(swept, expect);
         assert!(store.has_blob(&shared));
+    }
+
+    // spec: S62-01
+    #[test]
+    fn a_blob_uploaded_again_or_reported_present_survives_the_sweep() {
+        let (_d, store, _out) = fresh();
+        // An upload that never committed, two hours ago, then the same bytes uploaded again.
+        let (h, created) = store.put_blob(b"# again\n").unwrap();
+        assert!(created);
+        age(&store, &h);
+        assert!(!store.put_blob(b"# again\n").unwrap().1);
+        assert!(store.gc_blobs(BLOB_GRACE).unwrap().is_empty(), "the upload restarted the grace period");
+        // The same through `put_blob_expecting`.
+        age(&store, &h);
+        assert!(!store.put_blob_expecting(&h, b"# again\n").unwrap().1);
+        assert!(store.gc_blobs(BLOB_GRACE).unwrap().is_empty());
+        // `blobs/check` reports it present, so the pusher does not upload it: that restarts it too.
+        age(&store, &h);
+        assert!(store.lacking_blobs(std::slice::from_ref(&h)).is_empty());
+        assert!(store.gc_blobs(BLOB_GRACE).unwrap().is_empty());
+        // Left alone past the grace period, it goes.
+        age(&store, &h);
+        assert_eq!(store.gc_blobs(BLOB_GRACE).unwrap(), vec![h]);
+    }
+
+    #[test]
+    fn a_commit_refuses_a_blob_that_was_never_stored() {
+        let (_d, store, out) = fresh();
+        let vault = store.vault_by_name("notes").unwrap().unwrap();
+        let (h, _) = store.put_blob(b"# going\n").unwrap();
+        std::fs::remove_file(store.blobs().path(&h)).unwrap();
+        assert!(matches!(
+            store.create_document(&out.owner.id, &vault.id, PushInput::new("gone", h.clone())),
+            Err(StoreError::BlobMissing(m)) if m == h
+        ));
     }
 
     // spec: S02-20, S02-21, S02-06

@@ -272,6 +272,62 @@ fn caps_are_typed_rejections_on_check_upload_and_commit() {
     // store's sparse-file test.)
 }
 
+/// The policy `/a/{hash}` must send on anything that may open as a page.
+const ASSET_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+
+// spec: S56-02
+#[test]
+fn pushed_html_is_never_served_as_a_page_on_the_app_origin() {
+    let ts = TestServer::start();
+    let (_, writer) = ts.add_member("pat");
+    let page = b"<!doctype html><script>document.title='pushed'</script>";
+    let md = b"# Notes\n\nSee [the report](report.html) and [the video](clip.mp4).\n";
+    let clip = b"not really a video";
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let md_hash = upload(&ts, &writer, md);
+    for b in [&page[..], &clip[..], &svg[..]] {
+        upload(&ts, &writer, b);
+    }
+    let manifest = json!([
+        { "ref": "report.html", "hash": sha256_hex(page), "size": page.len(), "type": "text/html" },
+        { "ref": "clip.mp4", "hash": sha256_hex(clip), "size": clip.len(), "type": "video/mp4" },
+        { "ref": "x.svg", "hash": sha256_hex(svg), "size": svg.len(), "type": "image/svg+xml; charset=utf-7" },
+    ]);
+    let (status, doc) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &json!({ "vault": "notes", "name": "notes", "md_hash": md_hash, "manifest": manifest }),
+    );
+    assert_eq!(status, 201, "{doc}");
+    // A type the CLI never records for an Asset is a download, under a sandbox.
+    let (status, headers, body) = get_raw(&ts, Some(&ts.owner_token), &format!("/a/{}", sha256_hex(page)));
+    assert_eq!((status, body.as_slice()), (200, &page[..]));
+    assert_eq!(header(&headers, "content-type"), Some("application/octet-stream"));
+    assert_eq!(header(&headers, "content-disposition"), Some("attachment; filename=\"report.html\""));
+    assert_eq!(header(&headers, "content-security-policy"), Some(ASSET_CSP));
+    assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+    // Media keeps its type and opens inline in the browser's own player.
+    let (_, headers, _) = get_raw(&ts, Some(&ts.owner_token), &format!("/a/{}", sha256_hex(clip)));
+    assert_eq!(header(&headers, "content-type"), Some("video/mp4"));
+    assert_eq!(header(&headers, "content-disposition"), Some("inline; filename=\"clip.mp4\""));
+    // A known type is served as the table writes it, never with the pusher's parameters.
+    let (_, headers, _) = get_raw(&ts, Some(&ts.owner_token), &format!("/a/{}", sha256_hex(svg)));
+    assert_eq!(header(&headers, "content-type"), Some("image/svg+xml; charset=utf-8"));
+    assert_eq!(header(&headers, "content-security-policy"), Some(ASSET_CSP));
+    // An HTML site's pages are served only from the sandbox origin, never here.
+    let index = b"<!doctype html><html><body><h1>Site</h1><script>document.title='site'</script></body></html>";
+    let index_hash = upload(&ts, &writer, index);
+    let (status, doc) = ts.post(
+        "/api/v1/docs",
+        Some(&writer),
+        &json!({ "vault": "notes", "name": "site", "kind": "site", "entry_path": "index.html", "md_hash": index_hash,
+                 "manifest": [{ "ref": "index.html", "hash": index_hash, "type": "text/html" }] }),
+    );
+    assert_eq!(status, 201, "{doc}");
+    let (status, _, _) = get_raw(&ts, Some(&ts.owner_token), &format!("/a/{index_hash}"));
+    assert_eq!(status, 404);
+}
+
 // spec: S03-12, S03-08
 #[test]
 fn assets_are_served_at_a_stable_url_with_content_types_and_derivatives() {
@@ -308,7 +364,7 @@ fn assets_are_served_at_a_stable_url_with_content_types_and_derivatives() {
     assert_eq!(header(&headers, "cache-control"), Some("private, no-cache"));
     assert_eq!(header(&headers, "content-disposition"), Some("inline; filename=\"a.png\""));
     assert!(header(&headers, "etag").unwrap().starts_with(&format!("\"{}-", sha256_hex(&png))), "{headers:?}");
-    assert!(header(&headers, "content-security-policy").is_none());
+    assert_eq!(header(&headers, "content-security-policy"), Some(ASSET_CSP));
     // HEIC: the original as is; `?derivative=1` the web-safe blob (sniffed type); the derivative
     // hash directly too.
     let (status, headers, body) = get_raw(&ts, Some(&tok), &format!("/a/{}", sha256_hex(&heic)));
@@ -333,7 +389,7 @@ fn assets_are_served_at_a_stable_url_with_content_types_and_derivatives() {
     assert_eq!(body, notes);
     let (_, headers, _) = get_raw(&ts, Some(&tok), &format!("/a/{}", sha256_hex(&svg)));
     assert_eq!(header(&headers, "content-type"), Some("image/svg+xml; charset=utf-8"));
-    assert_eq!(header(&headers, "content-security-policy"), Some("default-src 'none'; style-src 'unsafe-inline'"));
+    assert_eq!(header(&headers, "content-security-policy"), Some(ASSET_CSP));
     assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
     // Unknown / unreferenced hashes are 404; auth is required; a Member with no read grant is 403.
     let (status, _, _) = get_raw(&ts, Some(&tok), &format!("/a/{}", sha256_hex(b"nothing")));
@@ -523,4 +579,22 @@ fn an_asset_is_resolved_only_from_vaults_the_caller_can_read() {
         assert_eq!(get_raw(&ts, Some(&owner), &format!("/api/v1/blobs/{hash}")).0, 200, "{hash}");
     }
     assert_eq!(get_raw(&ts, Some(&owner), &format!("/a/{h}?derivative=1")).0, 200);
+}
+
+// spec: S61-02
+#[test]
+fn a_raw_blob_is_a_download_that_is_never_sniffed() {
+    let ts = TestServer::start();
+    let tok = ts.owner_token.clone();
+    let hash = upload(&ts, &tok, b"<!doctype html><title>x</title><p>page</p>\n");
+    // A raw blob is served only when a readable Vault names it (S64-01).
+    let (status, doc) =
+        ts.post("/api/v1/docs", Some(&tok), &json!({ "vault": "notes", "name": "page", "md_hash": hash }));
+    assert_eq!(status, 201, "{doc}");
+    let (status, headers, body) = get_raw(&ts, Some(&tok), &format!("/api/v1/blobs/{hash}"));
+    assert_eq!(status, 200);
+    assert_eq!(body, b"<!doctype html><title>x</title><p>page</p>\n");
+    assert_eq!(header(&headers, "content-type"), Some("application/octet-stream"));
+    assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+    assert_eq!(header(&headers, "content-disposition"), Some("attachment"));
 }

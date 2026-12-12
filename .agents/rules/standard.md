@@ -20,10 +20,10 @@ A pull request merges when:
 - `make lint test` passes (a change only to docs or agent instructions needs only `make lint`);
 - the `ci` check has passed on the pull request;
 - the pull request body has a `## Lessons` section with what the change taught that the repo
-  should keep, or `None`; the required `lessons` check fails until it does, and editing the body
+  should keep, or `None`; the `lessons` check fails until it does, and editing the body
   runs it again;
 - the pull request body has a `## Copy` section saying how the user-facing text it adds or
-  changes was written, or `None`; the required `copy` check fails until it does, and on `None`
+  changes was written, or `None`; the `copy` check fails until it does, and on `None`
   when the change adds lines to a product-text path;
 - for a server change, you have run `make deploy` and `make server-health` passes.
 

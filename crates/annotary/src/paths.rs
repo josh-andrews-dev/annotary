@@ -45,12 +45,22 @@ impl DataDir {
     pub fn store(&self) -> PathBuf {
         self.root.join("store")
     }
-    /// Create `root/`, `logs/` and `store/`.
+    /// Create `root/` (0700 when it is new: it holds Tokens and every Document), `logs/` and
+    /// `store/`.
     pub fn ensure(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.root)?;
+        create_private_dir(&self.root)?;
         std::fs::create_dir_all(self.logs())?;
         std::fs::create_dir_all(self.store())
     }
+}
+
+/// `create_dir_all`, but each folder it creates is 0700 on unix; one that exists keeps its mode.
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(path)
 }
 
 /// Show a path with `$HOME` shortened to `~` (what humans expect in messages).
