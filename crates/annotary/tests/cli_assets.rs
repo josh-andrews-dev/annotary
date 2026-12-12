@@ -163,6 +163,7 @@ fn pull_assets_never_writes_outside_the_out_folder() {
         { "ref": "../../planted/notes.txt", "hash": sha256_hex(payload), "type": "text/plain" },
         { "ref": "link/notes.txt", "hash": sha256_hex(payload), "type": "text/plain" },
         { "ref": "sub/ok.txt", "hash": sha256_hex(inner), "type": "text/plain" },
+        { "ref": "gone/deep/notes.txt", "hash": sha256_hex(payload), "type": "text/plain" },
     ]);
     let (s, doc) = ts.post(
         "/api/v1/docs",
@@ -175,6 +176,8 @@ fn pull_assets_never_writes_outside_the_out_folder() {
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(root.join("elsewhere"), out_dir.join("link")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("missing"), out_dir.join("gone")).unwrap();
     let out =
         run(&ts, home.path(), root, &ts.owner_token, &["pull", "field-notes", "--out", "work/review", "--assets"]);
     let (_, se) = text(&out);
@@ -184,6 +187,8 @@ fn pull_assets_never_writes_outside_the_out_folder() {
     if cfg!(unix) {
         assert!(se.contains("note: asset link/notes.txt has an unusable path — not written"), "{se}");
         assert!(!root.join("elsewhere/notes.txt").exists(), "nothing through a symlink");
+        assert!(se.contains("note: asset gone/deep/notes.txt has an unusable path — not written"), "{se}");
+        assert!(!root.join("missing").exists(), "nothing through a dangling symlink");
         assert!(se.contains("1 written, 0 unchanged"), "{se}");
     }
     assert_eq!(std::fs::read(out_dir.join("sub/ok.txt")).unwrap(), inner);

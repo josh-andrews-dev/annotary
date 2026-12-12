@@ -102,10 +102,15 @@ pub const FORWARDED_HEADERS: [&str; 4] = ["x-forwarded-for", "forwarded", "x-rea
 /// to: a loopback address, `localhost` or `*.localhost`, or the host of the server's own URL? Any
 /// other name may be a DNS name an outside page re-pointed at 127.0.0.1 (DNS rebinding).
 pub fn is_own_name(host: &str, server_url: &str) -> bool {
+    let is_port = |t: &str| t.strip_prefix(':').is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     let bare = |h: &str| -> String {
         let h = h.trim();
         let h = match h.strip_prefix('[') {
-            Some(rest) => rest.split(']').next().unwrap_or(""),
+            // `[addr]` or `[addr]:port`, nothing else after the bracket.
+            Some(rest) => match rest.split_once(']') {
+                Some((addr, tail)) if tail.is_empty() || is_port(tail) => addr,
+                _ => "",
+            },
             None => h.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(h, |(n, _)| n),
         };
         h.trim_end_matches('.').to_ascii_lowercase()
@@ -137,15 +142,16 @@ fn names_this_server(headers: &HeaderMap, server_url: &str) -> bool {
 
 /// The client a request comes from (CMD-17, module docs): `peer`, unless `peer` is loopback and
 /// the request was forwarded; then the last `X-Forwarded-For` entry when it is a non-loopback
-/// address, else `0.0.0.0`. Either way a forwarded request is never loopback, and neither is a
-/// loopback request whose `Host` or `Origin` is not one of the server's own names
-/// (`names_this_server`): that is `0.0.0.0` too.
+/// address, else `0.0.0.0`. Either way a forwarded request is never loopback. A loopback request
+/// that was not forwarded and whose `Host` or `Origin` is not one of the server's own names
+/// (`names_this_server`) is `0.0.0.0` too.
 pub fn client_ip(peer: IpAddr, headers: &HeaderMap, server_url: &str) -> IpAddr {
-    if is_loopback(peer) && !names_this_server(headers, server_url) {
-        return IpAddr::V4(Ipv4Addr::UNSPECIFIED);
-    }
-    if !is_loopback(peer) || !FORWARDED_HEADERS.iter().any(|h| headers.contains_key(*h)) {
+    if !is_loopback(peer) {
         return peer;
+    }
+    // A local proxy's request names the proxy's public host, so it is read before `Host`.
+    if !FORWARDED_HEADERS.iter().any(|h| headers.contains_key(*h)) {
+        return if names_this_server(headers, server_url) { peer } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) };
     }
     headers
         .get_all("x-forwarded-for")

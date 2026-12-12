@@ -49,15 +49,16 @@ pub async fn get(
     };
     // Only a type the CLI records for an Asset is served as itself; anything else a manifest
     // names (HTML, XML, …) would run as a page on the app origin, so it is a download.
-    let known = is_derivative || by_content_type(&info.content_type).is_some();
-    let content_type = if is_derivative {
-        sniff_derivative_type(&bytes).to_string()
-    } else if !known {
-        "application/octet-stream".to_string()
-    } else if info.content_type.starts_with("text/") || info.content_type == "image/svg+xml" {
-        format!("{}; charset=utf-8", info.content_type)
-    } else {
-        info.content_type.clone()
+    // The served type is the table's own, never the pusher's string (no parameters of theirs).
+    let matched = by_content_type(&info.content_type);
+    let known = is_derivative || matched.is_some();
+    let content_type = match matched {
+        _ if is_derivative => sniff_derivative_type(&bytes).to_string(),
+        None => "application/octet-stream".to_string(),
+        Some(t) if t.content_type.starts_with("text/") || t.content_type == "image/svg+xml" => {
+            format!("{}; charset=utf-8", t.content_type)
+        }
+        Some(t) => t.content_type.to_string(),
     };
     let base = info.reference.rsplit('/').next().unwrap_or(&info.reference).replace(['"', '\\', '\r', '\n'], "_");
     let filename = if is_derivative {
@@ -82,7 +83,7 @@ pub async fn get(
     set(h, header::ETAG, &format!("\"{serve_hash}\""));
     // Pushed bytes are served on the app's origin: opened as a page they must never run there.
     // Video, audio and PDF are left out: their built-in viewers do not open under `sandbox`.
-    let kind = by_content_type(&info.content_type).map(|t| t.kind);
+    let kind = matched.map(|t| t.kind);
     if is_derivative || !matches!(kind, Some(Kind::Video | Kind::Audio | Kind::Pdf)) {
         set(h, header::CONTENT_SECURITY_POLICY, ASSET_CSP);
     }

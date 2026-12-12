@@ -62,6 +62,8 @@ fn app_with_password(ts: &TestServer, password: &str) -> axum::Router {
     ))
 }
 
+/// The public name a local proxy forwards, never one of the server's own names.
+const PROXY_HOST: (&str, &str) = ("host", "annotary.example.ts.net");
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
 const JSON: (&str, &str) = ("content-type", "application/json");
 
@@ -287,7 +289,9 @@ fn a_loopback_request_naming_another_host_is_not_signed_in_as_the_owner() {
     let r = get_from(&app, local, "/", &[html, ("host", "localhost:7377"), ("origin", "http://localhost:7377")]);
     assert_eq!(r.status, 200);
     // Any other name could be a DNS name re-pointed at this machine: no session, on any route.
-    for host in ["rebind.example:7377", "rebind.example", "127.0.0.1.example:7377", "localhost.example"] {
+    for host in
+        ["rebind.example:7377", "rebind.example", "127.0.0.1.example:7377", "localhost.example", "[::1]rebind.example"]
+    {
         let r = get_from(&app, local, "/", &[html, ("host", host)]);
         assert_eq!(r.status, 303, "{host}: {}", r.body);
         assert!(r.header("set-cookie").is_none(), "{host}: no session");
@@ -317,7 +321,7 @@ fn wrong_passwords_a_local_proxy_forwards_count_per_client_and_for_the_account()
             proxy,
             "POST",
             "/login",
-            &[FORM, ("accept", "text/html"), ("x-forwarded-for", client)],
+            &[FORM, ("accept", "text/html"), ("x-forwarded-for", client), PROXY_HOST],
             format!("password={password}&next=%2F"),
         )
     };
@@ -350,7 +354,7 @@ fn api_login_via(app: &axum::Router, peer: &str, client: &str, password: &str) -
         peer,
         "POST",
         "/api/v1/login",
-        &[JSON, ("x-forwarded-for", client)],
+        &[JSON, ("x-forwarded-for", client), PROXY_HOST],
         json!({ "password": password }).to_string(),
     )
 }

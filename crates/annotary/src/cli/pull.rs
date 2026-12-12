@@ -92,6 +92,9 @@ fn inside(out: &Path, reference: &str) -> Option<PathBuf> {
         if let Ok(real) = d.canonicalize() {
             return real.starts_with(&root).then_some(path);
         }
+        if std::fs::symlink_metadata(d).is_ok() {
+            return None; // there but unresolvable: a dangling symlink
+        }
         dir = d.parent();
     }
     None

@@ -283,13 +283,15 @@ fn pushed_html_is_never_served_as_a_page_on_the_app_origin() {
     let page = b"<!doctype html><script>document.title='pushed'</script>";
     let md = b"# Notes\n\nSee [the report](report.html) and [the video](clip.mp4).\n";
     let clip = b"not really a video";
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
     let md_hash = upload(&ts, &writer, md);
-    for b in [&page[..], &clip[..]] {
+    for b in [&page[..], &clip[..], &svg[..]] {
         upload(&ts, &writer, b);
     }
     let manifest = json!([
         { "ref": "report.html", "hash": sha256_hex(page), "size": page.len(), "type": "text/html" },
         { "ref": "clip.mp4", "hash": sha256_hex(clip), "size": clip.len(), "type": "video/mp4" },
+        { "ref": "x.svg", "hash": sha256_hex(svg), "size": svg.len(), "type": "image/svg+xml; charset=utf-7" },
     ]);
     let (status, doc) = ts.post(
         "/api/v1/docs",
@@ -308,6 +310,10 @@ fn pushed_html_is_never_served_as_a_page_on_the_app_origin() {
     let (_, headers, _) = get_raw(&ts, Some(&ts.owner_token), &format!("/a/{}", sha256_hex(clip)));
     assert_eq!(header(&headers, "content-type"), Some("video/mp4"));
     assert_eq!(header(&headers, "content-disposition"), Some("inline; filename=\"clip.mp4\""));
+    // A known type is served as the table writes it, never with the pusher's parameters.
+    let (_, headers, _) = get_raw(&ts, Some(&ts.owner_token), &format!("/a/{}", sha256_hex(svg)));
+    assert_eq!(header(&headers, "content-type"), Some("image/svg+xml; charset=utf-8"));
+    assert_eq!(header(&headers, "content-security-policy"), Some(ASSET_CSP));
     // An HTML site's pages are served only from the sandbox origin, never here.
     let index = b"<!doctype html><html><body><h1>Site</h1><script>document.title='site'</script></body></html>";
     let index_hash = upload(&ts, &writer, index);
