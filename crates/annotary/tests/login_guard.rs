@@ -309,6 +309,31 @@ fn a_loopback_request_naming_another_host_is_not_signed_in_as_the_owner() {
     }
 }
 
+// spec: S61-01
+#[test]
+fn any_proxy_or_cdn_header_or_a_foreign_request_line_ends_loopback_trust() {
+    let ts = TestServer::start();
+    let app = no_password_app(&ts);
+    let local = "127.0.0.1:50000";
+    let html = ("accept", "text/html");
+    let own = ("host", "localhost:7377");
+    // Each header alone says a proxy or CDN forwarded the request: no session.
+    for h in ["x-forwarded-host", "x-forwarded-proto", "via", "cf-connecting-ip", "true-client-ip", "cdn-loop"] {
+        let r = get_from(&app, local, "/", &[html, own, (h, "1.1 edge")]);
+        assert_eq!(r.status, 303, "{h}: {}", r.body);
+        assert!(r.header("set-cookie").is_none(), "{h}: no session");
+    }
+    // An absolute-form request line naming another host, whatever `Host` says.
+    let r = get_from(&app, local, "http://rebind.example:7377/", &[html, own]);
+    assert_eq!(r.status, 303, "{}", r.body);
+    assert!(r.header("set-cookie").is_none(), "no session");
+    let r = get_from(&app, local, "http://rebind.example:7377/login?next=/", &[html, own]);
+    assert!(r.header("set-cookie").is_none(), "/login signs nobody in");
+    // The same request line naming the server itself is still a browser on this machine.
+    let r = get_from(&app, local, "http://localhost:7377/", &[html, own]);
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
 // spec: S23-02
 #[test]
 fn wrong_passwords_a_local_proxy_forwards_count_per_client_and_for_the_account() {

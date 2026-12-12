@@ -160,5 +160,14 @@ pub async fn get(State(st): State<AppState>, auth: Auth, Path(hash): Path<String
     let Some(bytes) = st.store.read_blob(&hash)? else {
         return Err(ApiError::not_found(format!("no blob {hash}")));
     };
-    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response())
+    // Raw pushed bytes: never sniffed into something a browser runs, always a download.
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_DISPOSITION, "attachment"),
+        ],
+        bytes,
+    )
+        .into_response())
 }

@@ -740,6 +740,11 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S57-01 — rendered content never carries an `id` or `name` in the page's namespace (`cd` or `cd-…`, any case), a heading's slug included: such an id gets an `h-` prefix, and an in-page link (`#cd-…`) to it gets the same prefix, so links inside the Document still land (story 142)
 - S57-02 — the Document page and a Version page hold exactly one element with each of the page's ids, the page's own; its data block is the page's `<script type="application/json">`, whatever the Document contains (story 117)
 
+## Loopback trust and raw blobs, narrowed further
+
+- S61-01 — loopback trust ends at any header a proxy or CDN adds (`X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `CDN-Loop`, beside the earlier four), and at a request line whose authority names another host whatever `Host` says (story 24)
+- S61-02 — `GET /api/v1/blobs/{hash}` answers `application/octet-stream` with `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment` (story 121)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -769,7 +774,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 21 — `token mint|list|revoke`, `last_used_at`, name/expiry → S01-08, S06-07, S06-08, S12-02
 - 22 — Tokens shown once, hashed, no expiry by default → S01-09, S06-07
 - 23 — optional local password (argon2id) → S06-09, S12-03, S19-01, S19-02, S23-02, S30-01, S30-02, S30-03
-- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03
+- 24 — loopback browser = owner with an auto cookie → S06-10, S10-02, S19-02, S23-01, S30-01, S56-03, S61-01
 - 25 — CLI always needs a credential; `login` refuses without a password → S06-11, S06-12
 - 26 — `login` saves a profile (no default profile since 2026-10-21) → S06-12, S06-13
 - 27 — profiles in config.toml, `-p` / env overrides → S01-14, S06-13, S26-03, S26-05, S26-06, S26-07, S26-08, S56-06
@@ -866,7 +871,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 118 — narrow header line + overlay, no bottom bar → S10-04, S31-05
 - 119 — select → pill → composer (head only) → S11-01, S27-01, S36-01
 - 120 — media → pill → whole-Asset Thread → S11-02, S27-01, S36-01
-- 121 — Asset links are plain text, open in a new tab → S09-06, S10-07, S11-02, S56-02
+- 121 — Asset links are plain text, open in a new tab → S09-06, S10-07, S11-02, S56-02, S61-02
 - 122 — refined: frozen quote + `now:` + dotted underline → S10-05
 - 123 — orphaned behind a disclosure, still replyable → S10-05
 - 124 — Version `<select>` + older-Version banner → S10-06, S35-01

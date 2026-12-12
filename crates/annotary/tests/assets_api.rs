@@ -423,3 +423,17 @@ fn assets_are_served_at_a_stable_url_with_content_types_and_derivatives() {
     assert_eq!(sc.assets[1].content_type, "image/heic");
     assert_eq!(sc.assets[1].size, Some(heic.len() as u64));
 }
+
+// spec: S61-02
+#[test]
+fn a_raw_blob_is_a_download_that_is_never_sniffed() {
+    let ts = TestServer::start();
+    let tok = ts.owner_token.clone();
+    let hash = upload(&ts, &tok, b"<!doctype html><title>x</title><p>page</p>\n");
+    let (status, headers, body) = get_raw(&ts, Some(&tok), &format!("/api/v1/blobs/{hash}"));
+    assert_eq!(status, 200);
+    assert_eq!(body, b"<!doctype html><title>x</title><p>page</p>\n");
+    assert_eq!(header(&headers, "content-type"), Some("application/octet-stream"));
+    assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+    assert_eq!(header(&headers, "content-disposition"), Some("attachment"));
+}

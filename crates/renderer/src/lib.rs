@@ -20,8 +20,8 @@
 //!   renderer needs; the CLI and the server both go through it, so their renders agree.
 //! - [`refs`] — `MARKDOWN_OPTIONS`, `classify`, `normalize`: shared with the push-time scan.
 //! - [`RENDERER_VERSION`] is recorded on every Version; [`MIN_RENDERER_VERSION`] is the oldest
-//!   the server still serves as-is ([`is_current`]) — bump it when a rendering fix should be
-//!   applied retroactively on read.
+//!   housekeeping still counts as current ([`is_current`]). The server re-renders on read any
+//!   Version whose `renderer` is not [`RENDERER_VERSION`].
 
 pub mod assets;
 pub mod autolink;
@@ -57,8 +57,9 @@ pub fn own_fragment(href: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// The oldest recorded renderer whose HTML the server serves as-is; anything older (or missing,
-/// or unparsable) is re-rendered by the server with this crate on first read and cached.
+/// The oldest recorded renderer housekeeping counts as current ([`is_current`], its stale count).
+/// The read path is stricter: the server serves stored HTML only after rendering the Version
+/// itself and getting the same bytes, whatever `renderer` says (`server/render.rs::ensure_html`).
 pub const MIN_RENDERER_VERSION: &str = "1.1.1";
 
 /// `render` with a manifest and embeds on — the Document render.
