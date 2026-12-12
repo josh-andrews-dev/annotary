@@ -107,6 +107,18 @@ impl BlobStore {
     }
 
     /// Delete a blob file; true when something was removed.
+    /// When the blob's file was last written or touched, if it exists.
+    pub fn modified(&self, hash: &str) -> Result<Option<SystemTime>> {
+        if !is_blob_hash(hash) {
+            return Ok(None);
+        }
+        match std::fs::metadata(self.path(hash)) {
+            Ok(m) => Ok(Some(m.modified()?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub fn remove(&self, hash: &str) -> Result<bool> {
         if !is_blob_hash(hash) {
             return Ok(false);

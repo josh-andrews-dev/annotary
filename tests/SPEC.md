@@ -726,6 +726,12 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S55-03 — the list's top bar stays one row at 1440 px and keeps wrapping below 850 px, and a site whose Name is long keeps its header one row at 1440 px (story 174)
 - S55-04 — from 850 px up no part of the Document header overlaps another and nothing scrolls sideways: a long Vault name, a deleted Document's `deleted` chip and Restore, and an iPad's "Open in Annotary" chip each count at their full width, so the controls wrap rather than overlap (story 174)
 
+## A blob a push still needs is never swept from under it
+
+- S62-01 — uploading a blob the store already has (`put_blob`, `put_blob_expecting`) or reporting it present in `blobs/check` (`lacking_blobs`) restarts its grace period, so the sweep keeps it for a push whose commit is on its way; left alone past the grace period, it goes (story 67)
+- S62-02 — `purge` leaves a blob that was uploaded again (or reported present) after the Document was deleted, so another push's commit of the same bytes succeeds; the sweep decides about it later (story 67)
+- S62-03 — a commit checks that every blob it names is stored inside its own transaction, under the guard the sweep and purge take, and refuses with `blob_missing` when one is gone (story 67)
+
 ## Stories
 
 Every numbered story of the spec (`docs/phase1/spec.md`, "User Stories" 1–183)
@@ -798,7 +804,7 @@ whose coverage Phase 1 does not automate points at a Deferred id.
 - 64 — `--assets` writes Assets, skips same hash, refuses differing → S03-13
 - 65 — `pull` stdout line + stderr summary → S02-14, S03-13
 - 66 — `delete` soft, `restore` → S02-17
-- 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10
+- 67 — `purge` (owner) + GC; auto-purge setting off by default → S02-18, S05-13, S12-03, S13-07, S13-08, S13-10, S62-01, S62-02, S62-03
 - 68 — `versions DOC` → S02-19
 - 69 — no diff view in Phase 1 → S10-06
 - 70 — `list [NAME]` columns, activity sort, limit 50 → S02-20, S05-10, S10-08

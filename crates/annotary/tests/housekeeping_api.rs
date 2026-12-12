@@ -185,7 +185,8 @@ fn a_tick_auto_purges_per_the_setting_and_gc_keeps_every_referenced_blob() {
         sha256_hex(b"# live\n"),
     ];
     for h in &every_referenced {
-        age_file(&ts.store.blob_path(h), 2 * 3600); // old enough to sweep — if they were unreferenced
+        // Older than the backdated deletion below (as they would be), and old enough to sweep.
+        age_file(&ts.store.blob_path(h), 50 * 24 * 3600);
     }
     for id in [&old, &young] {
         let (status, _) = delete(&ts, &owner, &format!("/api/v1/docs/{id}"));
