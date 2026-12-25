@@ -22,7 +22,12 @@
 
 <!-- If a number in perf/size-report.json grew, add a line "Size growth: why" (the `size` check). If this touches a web view path in perf/README.md, add "## Perf" with the `make perf` table and its commit line (the `perf` check; not needed from a fork). -->
 
-Monitoring changes: <!-- does this change how a running server behaves or is watched? Say how, or write "none". -->
+Monitoring changes: <!-- what changed in how production behaves or is watched, or "none" -->
+<!-- Include old and new dependency, launch owner, failure behavior and updated operator document. -->
+<!-- After merge, the maintainer records runtime deployment evidence here:
+     startup smoke result, installed monitoring runner check name, target, deployed revision,
+     check time and verdict. For a changed check, include isolated failure and captured alert.
+     A manual probe alone cannot verify selection. Use public aliases and omit private host details. -->
 
 ## Copy
 

@@ -13,7 +13,7 @@ include project.mk
 # here, after project.mk, so the series always follow the repo's kinds.
 DEPLOY_TAG_PREFIX := v
 
-.PHONY: help build test lint ci standard-lint private-check actions-policy deploy server-health
+.PHONY: help build test lint ci standard-lint private-check actions-policy deploy server-health verify-deployment
 
 help: ## List the commands
 	@grep -hE '^[a-z][a-z0-9-]*:.*## ' $(MAKEFILE_LIST) | sort -u | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -51,3 +51,6 @@ HEALTH_EVERY ?= 5
 
 server-health: ## Check the deployed service's health, retrying up to HEALTH_WAIT seconds (exit 0 healthy)
 	@scripts/standard/retry.sh $(HEALTH_WAIT) $(HEALTH_EVERY) $(SUBMAKE) project-health
+
+verify-deployment: ## Verify installed monitoring and alert evidence after deployment
+	@python3 scripts/standard/verify_deployment.py

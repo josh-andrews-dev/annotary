@@ -5,13 +5,13 @@
 
 Checks: the Makefile's pipefail shell line; no Python embedded in committed shell scripts; no
 hand-set app versions; skill file sizes (always_loaded.py holds the rest); documents at the root; the pre-commit
-and pre-push hooks; no GitHub-hosted macOS runner in a workflow; no GitHub cache in a workflow or
-composite action; broken links in active docs, missing paths in README.md, AGENTS.md and the
+and pre-push hooks; no GitHub-hosted Linux or Windows runner in a private workflow (GitHub-hosted
+macos-* runners are allowed); no GitHub cache on a self-hosted job or composite action; broken links in active docs, missing paths in README.md, AGENTS.md and the
 rules, and missing make targets in README.md and AGENTS.md (the rest of docs/ is the weekly
 documentation sweep's; checking it here failed most repos on design notes that name planned files);
 the recorded standard version is the latest repo-standard tag.
 A public repo (`visibility: public` in .agents/standard.yml) runs on GitHub-hosted runners, so
-the hosted-macOS and cache checks are off there and a self-hosted runner is refused, its
+the private runner and cache checks are off there and a self-hosted runner is refused, its
 open-source documents may sit at the root, and a
 version lookup that cannot read the private template only warns, in CI too. It records the server
 host `generic`, whatever host it runs on: the repo is published, and an answers file edited by hand
@@ -178,22 +178,111 @@ def check_hook(root, paths, problems):
 
 # GitHub-hosted labels; any other literal label, or a runner group, routes a job to a self-hosted
 # runner even without the `self-hosted` label.
-HOSTED_LABEL = re.compile(r"^(ubuntu|macos|windows)-[\w.-]+$", re.I)
+HOSTED_FAMILIES = {"macos": "macOS", "windows": "Windows", "ubuntu": "Ubuntu"}
+PRIVATE_DISALLOWED_HOSTED_FAMILIES = {"Windows", "Ubuntu"}
+HOSTED_PREFIX = "(" + "|".join(HOSTED_FAMILIES) + ")"
+HOSTED_LABEL = re.compile(HOSTED_PREFIX + r"-[\w.-]+", re.I)
+# Dynamic hosted labels keep a literal hosted family prefix (`macos-`, `ubuntu-`, `windows-`)
+# followed by an interpolated expression or a GitHub Actions `format()` placeholder.
+HOSTED_DYNAMIC_LABEL = re.compile(HOSTED_PREFIX + r"-(?:[\w.-]|%EXPR%)+", re.I)
+HOSTED_EXPR_LABEL = re.compile(HOSTED_PREFIX + r"-(?:[\w.-]|\{\d+\})+", re.I)
+HOSTED_DYNAMIC_OR_EXPR_LABEL = re.compile(HOSTED_PREFIX + r"-(?:[\w.-]|%EXPR%|\{\d+\})+", re.I)
+HOSTED_MACOS_DYNAMIC_OR_EXPR_LABEL = re.compile(r"macos-(?:[\w.-]|%EXPR%|\{\d+\})+", re.I)
+EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
+EXPR_TOKEN = re.compile(r"\x00EXPR(\d+)\x00")
+EXPR_STRING = re.compile(r"'((?:[^']|'')*)'")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
+BLOCK_SCALAR_HEADER = re.compile(r"^[|>](?:[+-]\d*|\d+[+-]?)?$")
+BLOCK_SCALAR_MAP = re.compile(r":\s*[|>](?:[+-]\d*|\d+[+-]?)?\s*$")
+BLOCK_SCALAR_LIST = re.compile(r"^\s*-\s+[|>](?:[+-]\d*|\d+[+-]?)?\s*$")
+LIST_ITEM = re.compile(r"^(\s*)-(?:\s+|$)")
+KEY_VALUE = re.compile(r"^([\w-]+):(?:\s+(.*))?$")
 
 
 def without_yaml_comment(line):
     return re.sub(r"(^|\s)#.*$", "", line)
 
 
-def runs_on_not_hosted(lines, i):
-    """Whether the `runs-on:` at lines[i] names a runner group or a label GitHub does not host.
-    An expression (`${{ matrix.os }}`) or an alias is not judged here."""
+def _iter_non_scalar_lines(lines, step_run_and_runs_on_only=False):
+    """Yield (index, 1-based lineno, raw line, uncommented code, indent) for each line outside
+    YAML block scalar bodies. A block scalar header line itself is yielded before its body is
+    skipped. When `step_run_and_runs_on_only` is True, only `runs-on:` block scalars and `run:`
+    block scalars inside a `steps:` section are skipped (leaving matrix scalars visible)."""
+    scalar_indent = None
+    steps_indent = None
+    for i, line in enumerate(lines):
+        if scalar_indent is not None:
+            if not line.strip():
+                continue
+            if len(line) - len(line.lstrip()) > scalar_indent:
+                continue
+            scalar_indent = None
+        code = without_yaml_comment(line)
+        ind = len(code) - len(code.lstrip()) if code.strip() else 0
+        yield i, i + 1, line, code, ind
+        if not code.strip():
+            continue
+        list_item = LIST_ITEM.match(code)
+        if step_run_and_runs_on_only:
+            if steps_indent is not None and (ind < steps_indent or (ind == steps_indent and not list_item)):
+                steps_indent = None
+            if not list_item and re.match(r"^\s*steps\s*:\s*(?:&[A-Za-z0-9_-]+\s*)?$", code):
+                steps_indent = ind
+            rest = code[list_item.end():] if list_item else code.lstrip()
+            kv = KEY_VALUE.match(rest)
+            if kv and BLOCK_SCALAR_MAP.search(code):
+                key = kv.group(1)
+                if key == "runs-on" or (key == "run" and steps_indent is not None):
+                    scalar_indent = list_item.end() if list_item else ind
+        elif BLOCK_SCALAR_LIST.match(code):
+            scalar_indent = ind
+        elif BLOCK_SCALAR_MAP.search(code):
+            scalar_indent = list_item.end() if list_item else ind
+
+
+def _decode_block_scalar(lines, start_idx, parent_indent, header):
+    folded = header[0] == ">"
+    explicit = re.search(r"\d+", header)
+    raw = []
+    for later in lines[start_idx + 1:]:
+        if not later.strip():
+            raw.append("")
+            continue
+        if len(later) - len(later.lstrip()) <= parent_indent:
+            break
+        raw.append(later)
+    while raw and not raw[-1].strip():
+        raw.pop()
+    if not raw:
+        return ""
+    if explicit:
+        content_indent = parent_indent + int(explicit.group(0))
+    else:
+        content_indent = min(len(l) - len(l.lstrip()) for l in raw if l.strip())
+    stripped = [l[content_indent:] if len(l) >= content_indent else l.lstrip() for l in raw]
+    if not folded:
+        return "\n".join(stripped).strip()
+    out = []
+    for line in stripped:
+        if not line:
+            out.append("\n")
+        elif out and out[-1] != "\n":
+            out.append(" " + line)
+        else:
+            out.append(line)
+    return "".join(out).strip()
+
+
+def runs_on_value(lines, i):
     m = RUNS_ON.match(without_yaml_comment(lines[i]))
     indent, value = len(m.group(1)), m.group(2).strip()
+    if BLOCK_SCALAR_HEADER.fullmatch(value):
+        return _decode_block_scalar(lines, i, indent, value)
     # An expression becomes a bracket-free marker, so it neither opens a list nor splits a label.
-    expr = lambda v: re.sub(r"\$\{\{.*?\}\}", "%EXPR%", v)
-    unclosed = lambda v: expr(v).count("[") + expr(v).count("{") > expr(v).count("]") + expr(v).count("}")
+    def unclosed(v):
+        v = EXPRESSION.sub("%EXPR%", v)
+        return v.count("[") + v.count("{") > v.count("]") + v.count("}")
+
     rest = iter(lines[i + 1:])
     if value:
         # A flow list or mapping may continue on later lines until it closes.
@@ -213,14 +302,420 @@ def runs_on_not_hosted(lines, i):
                 break
             block.append(code.strip())
         value = ", ".join(block)
-    value = expr(value)
+    return value
+
+
+def runs_on_not_hosted(value):
+    value = EXPRESSION.sub("%EXPR%", value)
     if re.search(r"(^|[{,\s])(group|labels):", value):
         return True
     for label in re.split(r"[,\[\]{}]", value):
         label = label.strip().lstrip("-").strip().strip("'\"")
-        if label and not label.startswith("*") and "%EXPR%" not in label and not HOSTED_LABEL.match(label):
+        if label and not label.startswith("*") and "%EXPR%" not in label and not HOSTED_LABEL.fullmatch(label):
             return True
     return False
+
+
+def _hosted_match(label, pattern):
+    hosted = pattern.fullmatch(label)
+    return HOSTED_FAMILIES[hosted.group(1).lower()] if hosted else None
+
+
+def _resolve_json(text, selector):
+    try:
+        data = json.loads(text)
+        while selector:
+            match = re.match(r"\s*(?:\.\s*([\w-]+)|\[\s*(?:([0-9]+)|'((?:[^']|'')*)')\s*\])", selector)
+            if not match:
+                return False, None
+            key, index, quoted = match.groups()
+            data = data[int(index) if index else key or quoted.replace("''", "'")]
+            selector = selector[match.end():]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return False, None
+    return True, data
+
+
+def _json_hosted_families(text, selector):
+    ok, data = _resolve_json(text, selector)
+    if not ok:
+        return []
+    if isinstance(data, dict):
+        data = data.get("labels")
+    if isinstance(data, str):
+        data = [data]
+    if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+        return []
+    if any(item.strip().lower() == "self-hosted" for item in data):
+        return []
+    found = []
+    for item in data:
+        family = _hosted_match(item.strip(), HOSTED_EXPR_LABEL)
+        if family and family not in found:
+            found.append(family)
+    return found
+
+
+def _json_string_values(text, selector):
+    ok, data = _resolve_json(text, selector)
+    return [data.strip()] if ok and isinstance(data, str) else []
+
+
+def _split_expr(part, separator):
+    depth = start = 0
+    for token in re.finditer(EXPR_STRING.pattern + r"|&&|\|\||[(),]", part):
+        op = token.group()
+        if op == "(":
+            depth += 1
+        elif op == ")":
+            depth -= 1
+        elif not depth and op == separator:
+            yield part[start:token.start()].strip()
+            start = token.end()
+    yield part[start:].strip()
+
+
+def _runner_literals(expr):
+    # Only the final operand of an && chain can return a nonempty label.
+    # Each || alternative can supply one. Predicate arguments never select a runner.
+    pending = [(expr[3:-2].strip(), None, "")]
+    while pending:
+        part, selector, access = pending.pop()
+        literal = EXPR_STRING.fullmatch(part)
+        if literal:
+            if access:
+                continue
+            yield literal.group(1).replace("''", "'").strip(), selector
+            continue
+        branches = [list(_split_expr(alt, "&&"))[-1] for alt in _split_expr(part, "||")]
+        if branches != [part]:
+            pending.extend((branch, selector, access) for branch in reversed(branches))
+            continue
+        call = re.fullmatch(r"(fromJSON|format)?\s*\((.*)\)(.*)", part, re.I | re.S)
+        if not call:
+            continue
+        name, args, suffix = call.groups()
+        access = suffix + access
+        if name and name.lower() == "fromjson":
+            selector, access = access, ""
+        elif name:
+            values = list(_split_expr(args, ","))
+            placeholder = re.fullmatch(r"'\{([0-9]{1,9})\}'", values[0])
+            if placeholder:
+                index = int(placeholder.group(1)) + 1
+                if index >= len(values):
+                    continue
+                args = values[index]
+            else:
+                expanded = _format_templates(values)
+                for item in reversed(expanded):
+                    pending.append((item, selector, access))
+                continue
+        pending.append((args.strip(), selector, access))
+
+
+def _expr_part_known_strings(part):
+    alts = []
+    for lit, sel in _runner_literals("${{ " + part + " }}"):
+        if sel is not None:
+            for s in _json_string_values(lit, sel):
+                if s not in alts:
+                    alts.append(s)
+        elif lit not in alts:
+            alts.append(lit)
+    return alts
+
+
+def _format_templates(values):
+    if not values:
+        return []
+    templates = _expr_part_known_strings(values[0])
+    if not templates:
+        return [values[0].strip()]
+    all_results = []
+    for template in templates:
+        parts = re.split(r"(\{[0-9]{1,9}\})", template)
+        results = [parts[0]]
+        for i in range(1, len(parts), 2):
+            token = parts[i]
+            index = int(token[1:-1]) + 1
+            alts = _expr_part_known_strings(values[index]) if index < len(values) else []
+            alts = alts or [token]
+            tail = parts[i + 1]
+            next_results = []
+            for prefix in results:
+                for alt in alts:
+                    next_results.append(prefix + alt + tail)
+                    if len(next_results) >= 64:
+                        break
+                if len(next_results) >= 64:
+                    break
+            results = next_results
+        for r in results:
+            if r not in all_results:
+                all_results.append(r)
+                if len(all_results) >= 64:
+                    break
+        if len(all_results) >= 64:
+            break
+    return ["'%s'" % r.replace("'", "''") for r in all_results]
+
+
+
+def _unescape_expr(expr, single_quoted, double_quoted):
+    if single_quoted:
+        return expr.replace("''", "'")
+    if double_quoted:
+        return expr.replace('\\"', '"')
+    return expr
+
+
+def _strip_outer_parens(part):
+    part = part.strip()
+    while part.startswith("(") and part.endswith(")"):
+        depth = 0
+        enclosed = True
+        for token in re.finditer(EXPR_STRING.pattern + r"|[()]", part):
+            op = token.group()
+            if op == "(":
+                depth += 1
+            elif op == ")":
+                depth -= 1
+                if depth == 0 and token.end() != len(part):
+                    enclosed = False
+                    break
+        if not enclosed or depth != 0:
+            break
+        part = part[1:-1].strip()
+    return part
+
+
+def _expand_partial_token(tok, exprs, single_quoted, double_quoted, resolver):
+    """Expand each `EXPR_TOKEN` in `tok` with surrounding literal text via `resolver(expr)` -> list[str].
+    Returns None if any expansion overflows the product cap."""
+    parts = EXPR_TOKEN.split(tok)
+    results = [parts[0]]
+    for i in range(1, len(parts), 2):
+        expr = _unescape_expr(exprs[int(parts[i])], single_quoted, double_quoted)
+        alts = resolver(expr)
+        if not alts:
+            return None
+        tail = parts[i + 1]
+        next_results = []
+        for prefix in results:
+            for alt in alts:
+                next_results.append(prefix + alt + tail)
+                if len(next_results) > 64:
+                    return None
+        results = next_results
+    return results
+
+
+def _expr_known_strings(expr):
+    vals = []
+    for literal, selector in _runner_literals(expr):
+        if selector is not None:
+            for s in _json_string_values(literal, selector):
+                if s not in vals:
+                    vals.append(s)
+        elif literal not in vals:
+            vals.append(literal)
+    return vals or ["%EXPR%"]
+
+
+def _expr_complete_values(part, allow_json_list=False):
+    """Return every possible runtime string value of `part` when statically complete, or None if
+    any branch is opaque, missing an unconditional fallback, grouped, or multi-label."""
+    part = _strip_outer_parens(part)
+    if not part:
+        return None
+    literal = EXPR_STRING.fullmatch(part)
+    if literal:
+        val = literal.group(1).replace("''", "'").strip()
+        return [val] if val else None
+    alts = list(_split_expr(part, "||"))
+    if len(alts) > 1:
+        results = []
+        for idx, alt in enumerate(alts):
+            alt = _strip_outer_parens(alt)
+            chain = list(_split_expr(alt, "&&"))
+            if len(chain) > 1:
+                if idx == len(alts) - 1:
+                    return None  # trailing && without unconditional fallback can evaluate to false
+                branch = chain[-1]
+            else:
+                branch = alt
+            vals = _expr_complete_values(branch, allow_json_list)
+            if not vals:
+                return None
+            for v in vals:
+                if v not in results:
+                    results.append(v)
+        return results
+    if len(list(_split_expr(part, "&&"))) > 1:
+        return None
+    call = re.fullmatch(r"(fromJSON|format)\s*\((.*)\)(.*)", part, re.I | re.S)
+    if not call:
+        return None
+    name, args, suffix = call.groups()
+    if name.lower() == "fromjson":
+        json_texts = _expr_complete_values(args, allow_json_list=False)
+        if not json_texts:
+            return None
+        results = []
+        for jt in json_texts:
+            ok, data = _resolve_json(jt, suffix)
+            if not ok:
+                return None
+            if allow_json_list:
+                if isinstance(data, dict):
+                    if "group" in data or set(data.keys()) - {"labels"}:
+                        return None
+                    data = data.get("labels")
+                if isinstance(data, str):
+                    items = [data]
+                elif isinstance(data, list) and all(isinstance(x, str) for x in data):
+                    items = data
+                else:
+                    return None
+                if len(items) != 1:
+                    return None
+                item = items[0].strip()
+                if not item or item.lower() == "self-hosted":
+                    return None
+                if item not in results:
+                    results.append(item)
+            else:
+                if not isinstance(data, str) or not data.strip():
+                    return None
+                item = data.strip()
+                if item not in results:
+                    results.append(item)
+        return results
+    if suffix.strip():
+        return None
+    values = list(_split_expr(args, ","))
+    if not values:
+        return None
+    placeholder = re.fullmatch(r"'\{([0-9]{1,9})\}'", values[0])
+    if placeholder:
+        index = int(placeholder.group(1)) + 1
+        if index >= len(values):
+            return None
+        return _expr_complete_values(values[index], allow_json_list)
+    tmpl_lit = EXPR_STRING.fullmatch(values[0])
+    if not tmpl_lit:
+        return None
+    template = tmpl_lit.group(1).replace("''", "'")
+    parts = re.split(r"(\{[0-9]{1,9}\})", template)
+    results = [parts[0]]
+    for i in range(1, len(parts), 2):
+        token = parts[i]
+        idx = int(token[1:-1]) + 1
+        alts = _expr_complete_values(values[idx], False) if idx < len(values) else None
+        alts = alts or [token]
+        tail = parts[i + 1]
+        next_results = []
+        for prefix in results:
+            for alt in alts:
+                next_results.append(prefix + alt + tail)
+                if len(next_results) > 64:
+                    return None
+        results = next_results
+    return [r.strip() for r in results if r.strip()] or None
+
+
+def hosted_families(value):
+    exprs = []
+
+    def stash(m):
+        exprs.append(m.group(0))
+        return "\x00EXPR%d\x00" % (len(exprs) - 1)
+
+    masked = EXPRESSION.sub(stash, value)
+    labels = []
+    tokens = []
+    for raw in re.split(r"[,\[\]{}]", masked):
+        tok = re.sub(r"^(?:labels:\s*|-\s+)", "", raw.strip())
+        if re.match(r"^group\s*:", tok):
+            continue
+        single_quoted = len(tok) >= 2 and tok[0] == "'" and tok[-1] == "'"
+        double_quoted = len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"'
+        if single_quoted or double_quoted:
+            tok = tok[1:-1]
+        else:
+            tok = tok.strip("'\"")
+        tokens.append((tok, single_quoted, double_quoted))
+        labels.append(EXPR_TOKEN.sub("%EXPR%", tok))
+    # A literal self-hosted label applies to the whole list, unlike an expression alternative.
+    if any(label.lower() == "self-hosted" for label in labels):
+        return []
+    found = []
+    for (tok, single_quoted, double_quoted), label in zip(tokens, labels):
+        family = _hosted_match(label, HOSTED_DYNAMIC_LABEL)
+        if family and family not in found:
+            found.append(family)
+        full = EXPR_TOKEN.fullmatch(tok)
+        if full:
+            expr = _unescape_expr(exprs[int(full.group(1))], single_quoted, double_quoted)
+            for literal, selector in _runner_literals(expr):
+                if selector is not None:
+                    for f in _json_hosted_families(literal, selector):
+                        if f not in found:
+                            found.append(f)
+                else:
+                    f = _hosted_match(literal, HOSTED_EXPR_LABEL)
+                    if f and f not in found:
+                        found.append(f)
+        elif EXPR_TOKEN.search(tok):
+            expanded = _expand_partial_token(tok, exprs, single_quoted, double_quoted, _expr_known_strings) or []
+            for candidate in expanded:
+                f = _hosted_match(candidate, HOSTED_DYNAMIC_OR_EXPR_LABEL)
+                if f and f not in found:
+                    found.append(f)
+    return found
+
+
+def is_hosted_macos_runner(value):
+    """True when `runs-on` unambiguously targets a GitHub-hosted `macos-*` runner (no runner
+    group, no `self-hosted` or extra labels, and every possible branch is hosted `macos-*`)."""
+    if not value or not value.strip():
+        return False
+    exprs = []
+
+    def stash(m):
+        exprs.append(m.group(0))
+        return "\x00EXPR%d\x00" % (len(exprs) - 1)
+
+    masked = EXPRESSION.sub(stash, value)
+    if re.search(r"(^|[{,\s])group\s*:", masked):
+        return False
+    tokens = []
+    for raw in re.split(r"[,\[\]{}]", masked):
+        tok = re.sub(r"^(?:labels\s*:\s*|-\s+)", "", raw.strip())
+        if not tok:
+            continue
+        single_quoted = len(tok) >= 2 and tok[0] == "'" and tok[-1] == "'"
+        double_quoted = len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"'
+        if single_quoted or double_quoted:
+            tok = tok[1:-1]
+        if tok:
+            tokens.append((tok, single_quoted, double_quoted))
+    if len(tokens) != 1:
+        return False
+    tok, single_quoted, double_quoted = tokens[0]
+    full = EXPR_TOKEN.fullmatch(tok)
+    if full:
+        expr = _unescape_expr(exprs[int(full.group(1))], single_quoted, double_quoted)
+        candidates = _expr_complete_values(expr[3:-2], allow_json_list=True)
+        return bool(candidates) and all(HOSTED_MACOS_DYNAMIC_OR_EXPR_LABEL.fullmatch(c) for c in candidates)
+    if EXPR_TOKEN.search(tok):
+        def complete_or_opaque(expr):
+            return _expr_complete_values(expr[3:-2], allow_json_list=False) or ["%EXPR%"]
+
+        expanded = _expand_partial_token(tok, exprs, single_quoted, double_quoted, complete_or_opaque)
+        return bool(expanded) and all(HOSTED_MACOS_DYNAMIC_OR_EXPR_LABEL.fullmatch(c) for c in expanded)
+    return bool(HOSTED_MACOS_DYNAMIC_OR_EXPR_LABEL.fullmatch(tok))
 
 
 def check_workflows(root, paths, problems):
@@ -228,33 +723,150 @@ def check_workflows(root, paths, problems):
     for p in paths:
         if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml")):
             lines = read(root, p).splitlines()
-            for n, line in enumerate(lines, 1):
+            # Skip only step `run:` shell bodies and already-decoded `runs-on:` block scalars;
+            # keep other scalars (such as matrix entries like `- >-\n  self-hosted`) visible.
+            for i, n, _, code, _ in _iter_non_scalar_lines(lines, step_run_and_runs_on_only=True):
+                value = runs_on_value(lines, i) if RUNS_ON.match(code) else ""
                 if public:
-                    code = without_yaml_comment(line)
-                    # Any mention outside a comment or a display name: a matrix entry can feed
-                    # `runs-on` too.
+                    # Any mention outside a comment or a display name: a matrix entry or decoded
+                    # `runs-on:` scalar can feed a self-hosted runner too.
                     named = re.match(r"\s*(-\s*)?name:", code)
                     if (not named and re.search(r"\bself-hosted\b", code, re.I)) or \
-                            (RUNS_ON.match(code) and runs_on_not_hosted(lines, n - 1)):
+                            re.search(r"\bself-hosted\b", value, re.I) or \
+                            runs_on_not_hosted(value):
                         problems.append("%s:%d: a public repo's jobs run on GitHub-hosted runners only; a fork's "
                                         "pull request would run its code on this self-hosted runner" % (p, n))
                     continue
-                # Hosted labels are macos-<version>; a self-hosted macOS runner's label is macOS.
-                if re.match(r"\s*runs-on:.*\bmacos-", line, re.I):
-                    problems.append("%s:%d: GitHub-hosted macOS runner; private repos use the home runners" % (p, n))
+                disallowed = [f for f in hosted_families(value) if f in PRIVATE_DISALLOWED_HOSTED_FAMILIES]
+                if disallowed:
+                    problems.append("%s:%d: GitHub-hosted %s runner is not allowed in private repositories. "
+                                    "Use a home runner (only GitHub-hosted macos-* runners are allowed)."
+                                    % (p, n, disallowed[0]))
 
 
 # ── GitHub's cache (C9) ──────────────────────────────────────────────────────────────
 # A home runner's disk persists, so GitHub's cache only adds a download and can restore an older
 # toolchain over a newer one. A tool a job needs is on the host or in a per-runner folder.
+# Ephemeral GitHub-hosted `macos-*` jobs start empty and may use GitHub's cache.
 
 CACHE_ACTION = re.compile(r"^(actions/cache|swatinem/rust-cache)(/|@|$)", re.I)
 SETUP_ACTION = re.compile(r"^[\w.-]+/setup-[\w.-]+(/[^@]*)?(@|$)", re.I)
 CACHE_INPUTS = ("cache", "package-manager-cache", "enable-cache")  # setup-node/python/go/java…, setup-uv
 CACHE_OFF = {"false", ""}
 SETUP_GO_CACHES = re.compile(r"^actions/setup-go@(?!v[1-3]\b)", re.I)  # v4 and later cache unless told not to
-LIST_ITEM = re.compile(r"^(\s*)-(?:\s+|$)")
-KEY_VALUE = re.compile(r"^([\w-]+):(?:\s+(.*))?$")
+ANCHOR_MAP = re.compile(r"^\s*(?:[\w.-]+|\"[^\"]+\"|'[^']+')\s*:\s*&([A-Za-z0-9_-]+)\s*$")
+ANCHOR_LIST = re.compile(r"^\s*-\s+&([A-Za-z0-9_-]+)(?:\s+.*)?$")
+STEPS_KEY = re.compile(r"^\s*steps\s*:\s*(.*)$")
+MERGE_KEY = re.compile(r"^\s*<<\s*:\s*(.*)$")
+LIST_ALIAS = re.compile(r"^\s*-\s+\*([A-Za-z0-9_-]+)\s*$")
+ALIAS_REF = re.compile(r"(?<![\w])\*([A-Za-z0-9_-]+)")
+
+
+def _flow_value(lines, start_idx, initial):
+    value = initial
+    for later in lines[start_idx + 1:]:
+        if value.count("[") <= value.count("]"):
+            break
+        value += " " + without_yaml_comment(later).strip()
+    return value
+
+
+def workflow_structure(text):
+    """Return (jobs, anchors, all_aliases) for a workflow file, skipping YAML block scalars.
+    Each job is (start, end, runs_on, aliases) where `aliases` lists (lineno, name, is_job_merge)."""
+    lines = text.splitlines()
+    jobs = []
+    anchors = {}
+    open_anchors = []
+    all_aliases = []
+    in_jobs = False
+    job_indent = None
+    current = None
+    for i, lineno, _, code, ind in _iter_non_scalar_lines(lines):
+        if not code.strip():
+            continue
+        is_list = bool(LIST_ITEM.match(code))
+        still_open = []
+        for anc in open_anchors:
+            ended = (ind <= anc["indent"]) if anc["is_list"] else (
+                ind < anc["indent"] or (ind == anc["indent"] and not is_list))
+            if ended:
+                anchors[anc["name"]] = (anc["start"], lineno - 1)
+            else:
+                still_open.append(anc)
+        open_anchors = still_open
+        m_anc = ANCHOR_LIST.match(code)
+        if m_anc:
+            open_anchors.append({"name": m_anc.group(1), "indent": ind, "start": lineno, "is_list": True})
+        else:
+            m_anc = ANCHOR_MAP.match(code)
+            if m_anc:
+                open_anchors.append({"name": m_anc.group(1), "indent": ind, "start": lineno, "is_list": False})
+        line_aliases = []
+        m_steps = STEPS_KEY.match(code)
+        if m_steps:
+            steps_val = m_steps.group(1).strip()
+            steps_idx, steps_ln = i, lineno
+            if not steps_val:
+                for nxt_i in range(i + 1, len(lines)):
+                    nxt_code = without_yaml_comment(lines[nxt_i])
+                    if not nxt_code.strip():
+                        continue
+                    nxt_ind = len(nxt_code) - len(nxt_code.lstrip())
+                    if nxt_ind > ind:
+                        steps_val = nxt_code.strip()
+                        steps_idx, steps_ln = nxt_i, nxt_i + 1
+                    break
+            if steps_val.startswith("*"):
+                for name in ALIAS_REF.findall(steps_val):
+                    line_aliases.append((steps_ln, name, False))
+            elif steps_val.startswith("["):
+                for name in ALIAS_REF.findall(_flow_value(lines, steps_idx, steps_val)):
+                    line_aliases.append((steps_ln, name, False))
+        elif LIST_ALIAS.match(code):
+            line_aliases.append((lineno, LIST_ALIAS.match(code).group(1), False))
+        elif MERGE_KEY.match(code):
+            for name in ALIAS_REF.findall(MERGE_KEY.match(code).group(1)):
+                line_aliases.append((lineno, name, True))
+        for al in line_aliases:
+            all_aliases.append((al[0], al[1]))
+        if not in_jobs:
+            if ind == 0 and re.match(r"^jobs:\s*$", code):
+                in_jobs = True
+                job_indent = None
+                current = None
+        else:
+            if ind == 0:
+                if current is not None:
+                    current["end"] = lineno - 1
+                    current = None
+                in_jobs = False
+            else:
+                if job_indent is None:
+                    job_indent = ind
+                if ind == job_indent:
+                    if current is not None:
+                        current["end"] = lineno - 1
+                    current = {"start": lineno, "end": len(lines), "prop_indent": None,
+                               "runs_on": "", "has_steps": False, "aliases": []}
+                    jobs.append(current)
+                elif current is not None and ind > job_indent:
+                    if current["prop_indent"] is None:
+                        current["prop_indent"] = ind
+                    at_prop = ind == current["prop_indent"]
+                    if at_prop and RUNS_ON.match(code):
+                        current["runs_on"] = runs_on_value(lines, i)
+                    elif at_prop and m_steps:
+                        current["has_steps"] = True
+                    for al_line, al_name, is_merge in line_aliases:
+                        current["aliases"].append((al_line, al_name, is_merge and at_prop))
+    for anc in open_anchors:
+        anchors[anc["name"]] = (anc["start"], len(lines))
+    result_jobs = []
+    for j in jobs:
+        active = [(ln, nm) for ln, nm, is_job_merge in j["aliases"] if not (is_job_merge and j["has_steps"])]
+        result_jobs.append((j["start"], j["end"], j["runs_on"], active))
+    return result_jobs, anchors, all_aliases
 
 
 def scalar(value):
@@ -266,18 +878,24 @@ def yaml_items(text):
     """(line number, keys, `with:` inputs) for each block-list item: a line-based reading of block
     YAML, enough for the steps of a workflow or composite action (stdlib only, no PyYAML)."""
     lines = text.splitlines()
+    non_scalar = {i for i, _, _, _, _ in _iter_non_scalar_lines(lines)}
     for start, line in enumerate(lines):
+        if start not in non_scalar:
+            continue
         m = LIST_ITEM.match(line)
         if not m:
             continue
-        body = [(m.end(), line[m.end():].strip())] if line[m.end():].strip() else []
-        for later in lines[start + 1:]:
+        rest = re.sub(r"^&[A-Za-z0-9_-]+\s*", "", line[m.end():]).strip()
+        body = [(m.end(), rest)] if rest else []
+        for idx in range(start + 1, len(lines)):
+            later = lines[idx]
             if not later.strip() or later.lstrip().startswith("#"):
                 continue
             col = len(later) - len(later.lstrip())
             if col <= len(m.group(1)):
                 break
-            body.append((col, later.strip()))
+            if idx in non_scalar:
+                body.append((col, later.strip()))
         if not body:
             continue
         key_col, with_col = body[0][0], None
@@ -296,6 +914,40 @@ def yaml_items(text):
         yield start + 1, keys, inputs
 
 
+def _cache_finding(keys, inputs):
+    uses = keys.get("uses", "")
+    action_name = uses.split("@", 1)[0]
+    if CACHE_ACTION.match(uses):
+        return keys.get("name") or uses, action_name
+    if SETUP_ACTION.match(uses):
+        on = [k for k in CACHE_INPUTS if k in inputs and inputs[k].lower() not in CACHE_OFF]
+        if on:
+            return keys.get("name") or uses, "`%s: %s` on %s" % (on[0], inputs[on[0]], action_name)
+        if SETUP_GO_CACHES.match(uses) and "cache" not in inputs:
+            return keys.get("name") or uses, "%s caches unless it has `cache: false`" % action_name
+    return None
+
+
+def _reachable_anchors(seed_aliases, anchors, all_aliases):
+    resolved, unresolved = set(), []
+    stack = list(seed_aliases)
+    seen = set()
+    while stack:
+        al_line, name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name not in anchors:
+            unresolved.append((al_line, name))
+            continue
+        resolved.add(name)
+        a_start, a_end = anchors[name]
+        for nested_line, nested_name in all_aliases:
+            if a_start <= nested_line <= a_end and nested_name not in seen:
+                stack.append((nested_line, nested_name))
+    return resolved, unresolved
+
+
 def check_cache(root, paths, problems):
     if is_public(root):
         return  # a hosted runner starts empty; GitHub's cache is how a public repo's jobs keep tools
@@ -304,21 +956,56 @@ def check_cache(root, paths, problems):
         action = p.startswith(".github/actions/") and os.path.basename(p) in ("action.yml", "action.yaml")
         if not (workflow or action):
             continue
-        for n, keys, inputs in yaml_items(read(root, p)):
-            uses = keys.get("uses", "")
-            action_name = uses.split("@", 1)[0]
-            why = None
-            if CACHE_ACTION.match(uses):
-                why = action_name
-            elif SETUP_ACTION.match(uses):
-                on = [k for k in CACHE_INPUTS if k in inputs and inputs[k].lower() not in CACHE_OFF]
-                if on:
-                    why = "`%s: %s` on %s" % (on[0], inputs[on[0]], action_name)
-                elif SETUP_GO_CACHES.match(uses) and "cache" not in inputs:
-                    why = "%s caches unless it has `cache: false`" % action_name
-            if why:
+        text = read(root, p)
+        violations = []
+        for n, keys, inputs in yaml_items(text):
+            finding = _cache_finding(keys, inputs)
+            if finding:
+                violations.append((n, finding[0], finding[1]))
+        if not workflow:
+            for n, step_name, why in violations:
                 problems.append("%s:%d: step '%s' uses GitHub's cache (%s); on the home runners a tool is on the "
-                                "host or in a per-runner folder (C9)" % (p, n, keys.get("name") or uses, why))
+                                "host or in a per-runner folder (C9)" % (p, n, step_name, why))
+            continue
+        jobs, anchors, all_aliases = workflow_structure(text)
+        exempt_jobs = [(s, e, al) for s, e, r, al in jobs if is_hosted_macos_runner(r)]
+        non_exempt_jobs = [(s, e, al) for s, e, r, al in jobs if not is_hosted_macos_runner(r)]
+        exempt_anchors = set()
+        for _, _, al in exempt_jobs:
+            res, _ = _reachable_anchors(al, anchors, all_aliases)
+            exempt_anchors |= res
+        exempt_anchor_ranges = [anchors[name] for name in exempt_anchors]
+        job_ranges = [(s, e) for s, e, _, _ in jobs]
+        reported = set()
+
+        def emit_step(n, step_name, why):
+            key = ("step", n, step_name, why)
+            if key not in reported:
+                reported.add(key)
+                problems.append("%s:%d: step '%s' uses GitHub's cache (%s); on the home runners a tool is on the "
+                                "host or in a per-runner folder (C9)" % (p, n, step_name, why))
+
+        for n, step_name, why in violations:
+            in_exempt_job = any(s <= n <= e for s, e, _ in exempt_jobs)
+            in_any_job = any(s <= n <= e for s, e in job_ranges)
+            in_exempt_top_anchor = (not in_any_job) and any(s <= n <= e for s, e in exempt_anchor_ranges)
+            if in_exempt_job or in_exempt_top_anchor:
+                continue
+            emit_step(n, step_name, why)
+
+        for _, _, al in non_exempt_jobs:
+            resolved, unresolved = _reachable_anchors(al, anchors, all_aliases)
+            for al_line, name in unresolved:
+                key = ("alias", al_line, name)
+                if key not in reported:
+                    reported.add(key)
+                    problems.append("%s:%d: YAML alias '*%s' does not resolve to an anchor in this workflow; "
+                                    "cannot verify GitHub cache rules (C9)" % (p, al_line, name))
+            for name in resolved:
+                a_start, a_end = anchors[name]
+                for n, step_name, why in violations:
+                    if a_start <= n <= a_end:
+                        emit_step(n, step_name, why)
 
 
 # ── docs ─────────────────────────────────────────────────────────────────────────────

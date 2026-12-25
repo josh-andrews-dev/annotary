@@ -56,17 +56,43 @@ jobs:
           verdict=$(awk '
             function indent(s,   n) { n = 0; while (substr(s, n + 1, 1) == " ") n++; return n }
             function run(s, c,   n) { n = 0; while (substr(s, n + 1, 1) == c) n++; return n }
-            function prose(line,   out, i, j, n, rest, k, q, m, r, pos) {
+            function cited(s) {
+              return (s ~ /^>/ || s ~ /^"[^"]*"[ \t]*$/ || s ~ /^\047[^\047]*\047[ \t]*$/ ||
+                      s ~ /^“.*”[ \t]*$/ || s ~ /^‘.*’[ \t]*$/)
+            }
+            function unwrap(s,   n, rest, end) {
+              n = run(s, "`")
+              if (!n) return s
+              rest = substr(s, n + 1); end = index(rest, "`")
+              if (!end || run(substr(rest, end), "`") != n) return ""
+              if (substr(rest, 1, end - 1) !~ /^(copy[ \t]*:?|:|deferred)$/) return ""
+              return substr(rest, 1, end - 1) substr(rest, end + n)
+            }
+            function after_marker(s) {
+              s = unwrap(s)
+              if (sub(/^copy[ \t]*/, "", s)) {
+                s = unwrap(s)
+                if (!sub(/^:[ \t]*/, "", s)) return ""
+              }
+              # Evidence must start outside the marker, even when the marker is quoted.
+              s = unwrap(s)
+              if (!sub(/^(deferred|"deferred"|\047deferred\047|“deferred”|‘deferred’)/, "", s)) return ""
+              sub(/^([ \t,:;.-]|—|–)+/, "", s)
+              return cited(s) ? "" : s
+            }
+            function prose(line, strip_code,   out, i, j, n, rest, k, q, m, r, pos) {
               out = ""
               while (line != "") {
-                if (comment) {
+                if (!strip_code && comment) {
                   i = index(line, "-->")
                   if (i == 0) return out
                   line = substr(line, i + 3); comment = 0; continue
                 }
-                i = index(line, "<!--"); j = index(line, "`")
+                i = strip_code ? 0 : index(line, "<!--"); j = index(line, "`")
                 if (i == 0 && j == 0) return out line
                 if (j > 0 && (i == 0 || j < i)) {
+                  # A removed HTML comment can separate two distinct runs.
+                  if (j == 1 && out ~ /`$/) out = out " "
                   n = run(substr(line, j), "`"); rest = substr(line, j + n)
                   # a code span closes only on a run of exactly as many backticks
                   k = 0; r = rest; pos = 0
@@ -76,7 +102,9 @@ jobs:
                     pos += q + m - 1; r = substr(r, q + m)
                   }
                   if (k == 0) { out = out substr(line, 1, j + n - 1); line = rest; continue }
-                  out = out substr(line, 1, j + n + k + n - 2); line = substr(rest, k + n); continue
+                  if (strip_code) out = out substr(line, 1, j - 1) " "
+                  else out = out substr(line, 1, j + n + k + n - 2)
+                  line = substr(rest, k + n); continue
                 }
                 out = out substr(line, 1, i - 1); line = substr(line, i + 4)
                 if (substr(line, 1, 1) == ">") { line = substr(line, 2); continue }
@@ -99,21 +127,37 @@ jobs:
               text = prose($0); ind = indent(text); head = substr(text, ind + 1)
               if (ind <= 3 && (head ~ /^##?[ \t]/ || head ~ /^##?$/)) {
                 head = tolower(head); sub(/[ \t#]+$/, "", head)
+                if (section && found) exit
                 section = (head ~ /^##[ \t]+copy$/)
                 next
               }
               # a subheading (### to ######) stays inside the section but is not an answer
               if (ind <= 3 && (head ~ /^###(#?#?#?)[ \t]/ || head ~ /^###(#?#?#?)$/)) next
-              # the answer as written: no emphasis or code marks, no quote or list marker
-              line = tolower(text); gsub(/[*_`]/, "", line); sub(/^[ \t>]*([-+][ \t]+)?/, "", line)
-              # outside the section only a plain line counts: a list, quote or code span that cites
-              # `Copy: deferred` is not the answer
-              plain = tolower(head); gsub(/\*\*|__/, "", plain)
-              if (ind <= 3 && plain ~ /^copy[ \t]*:[ \t]*deferred([^a-z0-9]|$)/) deferred = 1
-              if (section && text ~ /[^ \t]/ && !found) { found = 1; first = line }
+              if (!section || ind > 3 || head ~ /^[\t>]/ || text !~ /[^ \t]/) next
+              line = tolower(head)
+              # Preserve run boundaries when removing emphasis. Adjacent matches can share a backtick.
+              while (gsub(/`[*_]+`/, "` `", line)) {}
+              gsub(/[*_]/, "", line); sub(/^[ \t]*([-+][ \t]+)?/, "", line)
+              # A quoted label can start a real answer. Ignore whole quotes and cited markers.
+              if (cited(line)) next
+              if (line ~ /^(`+|"|“|‘|\047)(copy[ \t]*:[ \t]*)?deferred([^a-z0-9]|$)/) next
+              if (!found) {
+                found = 1; first = line; gsub(/`/, "", first)
+                deferred = first ~ /^(copy[ \t]*:[ \t]*)?("|“|‘|\047)?deferred([^a-z0-9]|$)/
+                if (deferred) line = after_marker(line)
+              }
+              if (deferred) {
+                # Comments were handled before marker parsing. Only remove code on this pass.
+                evidence = evidence " " prose(line, 1)
+              }
             }
             END {
-              if (deferred || first ~ /^(copy[ \t]*:[ \t]*)?deferred([^a-z0-9]|$)/) print "deferred"
+              if (deferred) {
+                linked = gsub(/\[#[0-9]+\]\(https:\/\/github[.]com\/[^\/() \t]+\/[^\/() \t]+\/issues\/[0-9]+\)/, " ", evidence)
+                urgent = evidence ~ /(^|[^a-z0-9])urgent([^a-z0-9]|$)/
+                live = evidence ~ /(^|[^a-z0-9])live[- ](service|server)([^a-z0-9]|$)/
+                print (linked && urgent && live ? "deferred" : "invalid")
+              }
               else if (!found) print "missing"
               # any common way to say "none" is None, so it meets the product-text check
               else if (first ~ /^(none|n\/a|na|no|nope|nothing|not applicable)([^a-z0-9]|$)/ || first !~ /[a-z0-9]/) print "none"
@@ -122,9 +166,11 @@ jobs:
           ' "$RUNNER_TEMP/body")
           case "$verdict" in
             filled) echo "The pull request body has a ## Copy section."; exit 0 ;;
-            deferred) echo "Copy: deferred, for a P0 fix on the live path; its fix-now item carries the text."; exit 0 ;;
+            deferred) echo "Copy: deferred for an urgent fix to a live service, with a linked follow-up issue."; exit 0 ;;
           esac
-          if [ "$verdict" = none ]; then
+          if [ "$verdict" = invalid ]; then
+            msg="Under ## Copy, write Copy: deferred, explain the urgent fix to a live service, and link the follow-up issue number (for example, [#42](URL))."
+          elif [ "$verdict" = none ]; then
             if ! git rev-parse -q --verify 'HEAD^2' > /dev/null; then
               echo "::error title=copy::HEAD is not the pull request's merge commit, so the change cannot be read."
               exit 1

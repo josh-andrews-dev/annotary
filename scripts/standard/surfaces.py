@@ -60,7 +60,11 @@ SIGN_SYNTAX = re.compile(r"^(?:[\w.-]+/)+$|^[a-z][a-z0-9-]*-v\*$|^\.github/workf
 NAME_SYNTAX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ./+&-]*$")
 CLIENT = "a client of the repo's API"
 TITLES = re.compile(r"^(feat|fix|perf)(\([^)]*\))?!?:")
-FOLLOWS = re.compile(r"\b(design|contributor|urgent)", re.I)
+FOLLOWS = re.compile(
+    r"\b(?:(?:(?:owner|maintainer)(?:['’]s)?|(?-i:[A-Z][a-z]+)['’]s) design (?:answer|decision|input)"
+    r"|design (?:answer|decision|input) (?:from|by) (?:(?:a|the) )?(?:owner|maintainer|(?-i:[A-Z][a-z]+))"
+    r"|(?:outside|external) (?:contribution|contributor(?:['’]s)? (?:pr|pull request))"
+    r"|urgent (?:fix (?:to|for|on) (?:a |the )?live server|live[- ]server fix))\b", re.I)
 
 
 class NotARepo(Exception):
@@ -395,8 +399,8 @@ def check_pr(title, body, surface_names):
         m = re.match(r"^follows\s*:\s*(.*)$", value, re.I)
         if m:
             if not FOLLOWS.search(m.group(1)):
-                problems.append('%s: "follows:" is allowed only for a design answer from the owner, an outside '
-                                "contributor's pull request, or an urgent fix to a live server; say which" % name)
+                problems.append("%s: After follows:, explain the owner's design decision, the outside "
+                                "contributor's pull request, or the urgent fix for a live server." % name)
             continue
         problems.append('%s: say "changed", "not affected: <why>" or "follows: <reason>"' % name)
     if problems:
