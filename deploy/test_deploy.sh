@@ -241,9 +241,11 @@ exit 1
 RM
 chmod 755 "$tmp/fail-rm-bin/rm"
 : > "$tmp/local-home/.cache/annotary-deploy/src/SURVIVED"
+rm -f "$tmp/local-home/.cache/annotary-deploy/src/deploy/deploy.sh"
 rm -f "$tmp/local-home/.cache/annotary-deploy/target/release/annotary"
 deploy_local PATH="$tmp/fail-rm-bin:$tmp/local-bin:$PATH" DEPLOY_SOURCE=build
 check "local build aborts if rm -rf of cached src fails" test "$rc" -ne 0
+check "failed rm -rf prevents extraction" test ! -e "$tmp/local-home/.cache/annotary-deploy/src/deploy/deploy.sh"
 check "failed rm -rf prevents compilation" test ! -e "$tmp/local-home/.cache/annotary-deploy/target/release/annotary"
 check "failed rm -rf prevents sudo install" test -z "$sudo_log"
 check "failed rm -rf never invokes ssh" test -z "$ssh_log"

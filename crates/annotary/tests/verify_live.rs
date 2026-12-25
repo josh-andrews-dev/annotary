@@ -333,8 +333,9 @@ fn over_ssh_a_run_copies_the_hosts_newest_snapshot_and_checks_production_there()
 #[test]
 fn server_ssh_local_and_localhost_read_local_snapshots_without_invoking_ssh() {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
     let snap = fixture_snapshot(dir.path());
@@ -369,8 +370,13 @@ fn server_ssh_local_and_localhost_read_local_snapshots_without_invoking_ssh() {
         let stub_port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(String::new()));
         let seen_bg = Arc::clone(&seen);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_bg = Arc::clone(&done);
         let server = std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
+                if done_bg.load(Ordering::Acquire) {
+                    return;
+                }
                 let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap_or(0);
@@ -398,6 +404,8 @@ fn server_ssh_local_and_localhost_read_local_snapshots_without_invoking_ssh() {
             .stdin(Stdio::null())
             .output()
             .unwrap();
+        done.store(true, Ordering::Release);
+        let _ = TcpStream::connect(("127.0.0.1", stub_port));
         server.join().unwrap();
 
         let v: Value = serde_json::from_slice(&out.stdout).unwrap();

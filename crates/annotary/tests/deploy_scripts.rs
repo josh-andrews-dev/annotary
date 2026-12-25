@@ -223,6 +223,7 @@ fn the_host_is_a_setting_and_targets_refuse_clearly_without_it() {
             "ok   local build preserves sibling target cache",
             "ok   local build handles spaces in HOME",
             "ok   local build aborts if rm -rf of cached src fails",
+            "ok   failed rm -rf prevents extraction",
             "ok   failed rm -rf prevents compilation",
             "ok   failed rm -rf prevents sudo install",
             "ok   local healthy passes",
