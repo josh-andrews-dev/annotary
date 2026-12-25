@@ -212,17 +212,41 @@ deploy_local DEPLOY_SOURCE=release "ANNOTARY_OWNER_NAME=Rowan Vale" ANNOTARY_OWN
   ANNOTARY_TAILSCALE_SERVICE=svc:annotary ANNOTARY_SANDBOX_PORT=7378 \
   ANNOTARY_SANDBOX_URL=https://annotary-sandbox.example.ts.net ANNOTARY_SANDBOX_TAILSCALE_SERVICE=svc:annotary-sandbox
 check "local release passes quoted optional settings intact" \
-  grep_q -- '--owner-handle rowan --owner-name Rowan\\ Vale --tailscale-service svc:annotary --sandbox-port 7378 --sandbox-url https://annotary-sandbox.example.ts.net --sandbox-tailscale-service svc:annotary-sandbox' "$sudo_log"
+  grep_q '--owner-handle rowan --owner-name Rowan\\ Vale --tailscale-service svc:annotary --sandbox-port 7378 --sandbox-url https://annotary-sandbox.example.ts.net --sandbox-tailscale-service svc:annotary-sandbox' "$sudo_log"
 g tag -d v1.2.3 >/dev/null
 
 echo "untracked" > "$r/UNTRACKED_SENTINEL"
+mkdir -p "$tmp/local-home/.cache/annotary-deploy/target"
+echo "cached" > "$tmp/local-home/.cache/annotary-deploy/target/CACHE_MARKER"
 deploy_local DEPLOY_SOURCE=build
 check "local build installs" test "$rc" -eq 0
 check "local build never invokes ssh" test -z "$ssh_log"
 check "local build runs local installer with built binary and archived src" \
   grep_q "sudo -n bash $tmp/local-home/.cache/annotary-deploy/src/deploy/install-linux.sh --binary $tmp/local-home/.cache/annotary-deploy/target/release/annotary --src $tmp/local-home/.cache/annotary-deploy/src --url https://x.example.com --link-base none" "$sudo_log"
 check "local build archives only committed files" test ! -e "$tmp/local-home/.cache/annotary-deploy/src/UNTRACKED_SENTINEL"
+check "local build preserves sibling target cache" test -f "$tmp/local-home/.cache/annotary-deploy/target/CACHE_MARKER"
 rm -f "$r/UNTRACKED_SENTINEL"
+
+mkdir -p "$tmp/home with space"
+deploy_local HOME="$tmp/home with space" DEPLOY_SOURCE=build
+check "local build handles spaces in HOME" test "$rc" -eq 0 -a -z "$ssh_log"
+check "local build with spaces in HOME passes quoted paths to sudo" \
+  grep_q "home\\\\ with\\\\ space/.cache/annotary-deploy/target/release/annotary" "$sudo_log"
+
+mkdir -p "$tmp/fail-rm-bin"
+cat > "$tmp/fail-rm-bin/rm" <<'RM'
+#!/bin/sh
+echo "rm: permission denied" >&2
+exit 1
+RM
+chmod 755 "$tmp/fail-rm-bin/rm"
+: > "$tmp/local-home/.cache/annotary-deploy/src/SURVIVED"
+rm -f "$tmp/local-home/.cache/annotary-deploy/target/release/annotary"
+deploy_local PATH="$tmp/fail-rm-bin:$tmp/local-bin:$PATH" DEPLOY_SOURCE=build
+check "local build aborts if rm -rf of cached src fails" test "$rc" -ne 0
+check "failed rm -rf prevents compilation" test ! -e "$tmp/local-home/.cache/annotary-deploy/target/release/annotary"
+check "failed rm -rf prevents sudo install" test -z "$sudo_log"
+check "failed rm -rf never invokes ssh" test -z "$ssh_log"
 
 deploy_local SERVER_SSH=localhost DEPLOY_SOURCE=build
 check "localhost build installs without ssh" test "$rc" -eq 0 -a -z "$ssh_log"

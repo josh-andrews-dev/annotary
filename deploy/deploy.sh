@@ -63,7 +63,8 @@ case "$source" in
     echo "deploy: shipping $(git rev-parse --short HEAD) to $host as $version, built on the host"
     if [ "$is_local" -eq 1 ]; then
       work="${HOME:?HOME is not set}/.cache/annotary-deploy"
-      rm -rf "$work/src" && mkdir -p "$work/src"
+      rm -rf "$work/src"
+      mkdir -p "$work/src"
       git archive --format=tar HEAD | tar -x -C "$work/src"
       new=$(cd "$work/src" && PATH="$HOME/.cargo/bin:$PATH" CARGO_TARGET_DIR="$work/target" deploy/build_release.sh "$version")
       echo "deploy: built $new on $host"

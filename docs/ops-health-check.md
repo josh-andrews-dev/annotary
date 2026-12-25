@@ -171,10 +171,7 @@ Until the owner sets one, a browser on another device sees "This server has no l
 yet" and cannot sign in (CMD-17: requests through the Tailscale Service are never trusted as
 loopback). The password is the owner's; an agent never sets or prints it.
 
-1. Report it to the owner with these steps: on their own computer, `ssh -N -L 7377:127.0.0.1:7377 "$SERVER_SSH"`;
-   open `http://127.0.0.1:7377/settings/server/general` in a browser there (a loopback browser on a server
-   with no password is signed in as the owner); set the password; close the tunnel.
-   Then `$ANNOTARY_URL/login` takes that password on any device.
+1. Report it to the owner with these steps: on their own computer, run `ssh -N -L 7377:127.0.0.1:7377 <server-ssh-host>` (using the server's remote SSH destination, not `local` or `localhost` if your settings run directly on the server); open `http://127.0.0.1:7377/settings/server/general` in a browser on that computer (a loopback connection is signed in as the owner when no password is set); set the password; and close the tunnel. After that, `$ANNOTARY_URL/login` accepts that password on any device.
 2. **stop**
 
 ### P7: a rollback across a schema migration
