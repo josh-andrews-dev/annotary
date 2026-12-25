@@ -8,7 +8,8 @@ to it arrives through a standard upgrade. The repo's own rules are in `AGENTS.md
 - The `Makefile` is the command surface; never type a raw build or test line from memory. Its
   targets: `make build`, `make test`, `make lint`, `make deploy`, `make server-health`; `make help` lists them all.
 - The project's own recipes go in `project.mk`. Never edit `Makefile`, `scripts/standard/` or
-  this file; they change only through a standard upgrade.
+  this file; they change only through a standard upgrade. If the project uses Ruff, include
+  `scripts/standard` in `extend-exclude` under `[tool.ruff]` to keep project fixes out of it.
 - `make lint` fails while `.agents/standard.yml` records a version behind the latest
   repo-standard tag: the upgrade comes first, in its own pull request, before other changes.
   The template repo is private, so where it cannot be read (a contributor's clone, the hosted
@@ -25,7 +26,6 @@ A pull request merges when:
 - the pull request body has a `## Copy` section saying how the user-facing text it adds or
   changes was written, or `None`; the `copy` check fails until it does, and on `None`
   when the change adds lines to a product-text path;
-- for a server change, you have run `make deploy` and `make server-health` passes.
 
 A change touching only docs or agent instructions, made after your last local checks passed, may
 rely on the `ci` check's lint instead of running `make lint` again.
@@ -89,6 +89,13 @@ lines; a deliberate exception goes in the repo's exceptions file with a reason.
 
 - Adding, renaming or removing anything that runs (service, LaunchAgent, systemd unit, runner,
   public hostname, scheduled job) updates the maintainer's monitoring in the same change.
+- For a new, renamed, changed or retired public service, update the owner's inventory and
+  reviewed weekly external HTTPS coverage in the same change, or justify an exclusion in
+  the inventory. Remove obsolete targets. Keep the startup smoke check and installed checks.
+  Use the maintainer's procedure for leased on-demand offsite verification.
+  Inventory gaps alert for review and never authorize contact. Probe only reviewed public
+  targets. No internal targets, scans or arbitrary URLs. Keep credentials and customer data
+  off the probe. No network changes, automated remediation or new scheduler.
 
 ## Tracker
 
@@ -115,4 +122,22 @@ vulnerability reporting (`SECURITY.md`), never a public issue. File and close is
 - `deploy/healthcheck.sh` is read-only and prints one JSON verdict (exit 0, 1 or 2, with
   `problems[]`). Each playbook in `docs/ops-health-check.md` ends at the word **stop**.
 - A pull request that changes how production behaves or is watched says "Monitoring changes:"
-  and what changed, or "none", in its body.
+  and what changed, or "none", in its body. Include the old and new dependency, launch owner,
+  failure behavior and updated operator document.
+- After merge, the maintainer runs `make deploy` and verifies `make server-health`. For runtime
+  changes, run a startup smoke check. Each repo chooses its own recovery tests.
+- Before calling a runtime deployment complete, run the owner's installed monitoring runner
+  for the affected service with its installed configuration and a fresh isolated state directory.
+  A passing manual probe or release tag alone is insufficient. Confirm the service and probe
+  versions together. Run `make verify-deployment` with these environment variables:
+  - `RESULTS` (runner's latest.json path), `RUNNER_HOST` (expected runner host), `CHECK` (expected
+    check name), `DEPLOYED_AT` (ISO 8601 with offset, recorded after deployment before the run).
+  - `CHECK_CHANGED=no` for an unchanged check. Otherwise set `CHECK_CHANGED=yes` and point
+    `ALERT_RESULT` at JSON from an isolated failure test of this change. Capture the check name
+    in `check`, runner host in `host`, post-deploy test time in `tested_at` (ISO 8601 with offset),
+    `isolated: true`, the injected failure code in `failure` and the matching code
+    observed at the test alert sink in `alert`. Never send a real notification for this test.
+- Record the startup smoke result, check name, target, deployed revision, check time and verdict
+  in the PR with the isolated alert evidence for a changed check. Missing selection, stale data
+  or a failed verification leaves deployment incomplete.
+  Use public aliases only. Keep private host details and raw reports out of the PR.
