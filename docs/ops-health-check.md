@@ -1,9 +1,7 @@
 # Annotary: running a server on Linux, health check and playbooks
 
 For whoever runs a server under systemd with `deploy/install-linux.sh`. Contributors do not need any
-of this. `deploy/healthcheck.sh` runs on the host as root and prints one JSON verdict. `make
-server-health` feeds it to `ssh "$SERVER_SSH" 'sudo -n bash -s'`; the deploy installs a copy at
-`/opt/annotary/app/healthcheck.sh` (`sudo bash /opt/annotary/app/healthcheck.sh` there).
+of this. `deploy/healthcheck.sh` runs on the host as root and prints one JSON verdict. `make server-health` feeds it to `ssh "$SERVER_SSH" 'sudo -n bash -s'`, or to `sudo -n bash -s` locally when `SERVER_SSH` is `local` or `localhost`; the deploy installs a copy at `/opt/annotary/app/healthcheck.sh` (`sudo bash /opt/annotary/app/healthcheck.sh` there).
 `make server-health` and the deploy gate pass on a warning and fail on critical; a scheduled run
 reads the script's own exit code (0 healthy, 1 warning, 2 critical). Each problem it reports
 names a playbook below. A playbook is a short list of steps; every one ends at the word
@@ -43,7 +41,7 @@ refused as a typo.
 
 | Key | Needed by | What it is |
 |---|---|---|
-| `SERVER_SSH` | deploy, server-health; verify-live when the snapshots are on another host | The `ssh` target, with passwordless sudo there |
+| `SERVER_SSH` | deploy, server-health; verify-live when the snapshots are on another host | The `ssh` target, or `local` or `localhost` to run directly on the server host (requires passwordless sudo) |
 | `DEPLOY_SOURCE` | deploy | `release` installs the published release of HEAD's tag; `build` builds HEAD on the host |
 | `ANNOTARY_URL` | deploy; server-health checks it when set | The URL other devices use, or `none` |
 | `ANNOTARY_LINK_BASE` | deploy | The link relay's base, or `none` |
@@ -58,6 +56,8 @@ refused as a typo.
 With `DEPLOY_SOURCE=release`, tag first: `make deploy` installs the release of the tag on HEAD and
 refuses if HEAD has none, so push `vX.Y.Z` and wait for the Release workflow before you deploy.
 `DEPLOY_SOURCE=build` is for a fix that cannot wait for one.
+
+To run `make deploy`, `make server-health`, and `make verify-live` directly on the server host, set `SERVER_SSH=local` (or `localhost`) in `~/.config/annotary/deploy.env`; passwordless sudo is still required. Local runs perform the same `origin/main` check, `DEPLOY_SOURCE` mode (`release` SHA-256 verification or `build` from `git archive HEAD`), atomic switch, and health check without SSH.
 
 ## Readings
 
@@ -82,6 +82,8 @@ What the check reads, and the thresholds for warning and critical.
 - Never run `purge` as a fix, and never set, reset or print the owner's password.
 
 ## Playbooks
+
+When running on the server host (`SERVER_SSH=local` or `localhost`), run the quoted command directly without the `ssh "$SERVER_SSH"` prefix.
 
 ### P1: the service is not running
 
@@ -169,10 +171,7 @@ Until the owner sets one, a browser on another device sees "This server has no l
 yet" and cannot sign in (CMD-17: requests through the Tailscale Service are never trusted as
 loopback). The password is the owner's; an agent never sets or prints it.
 
-1. Report it to the owner with these steps: on their own computer, `ssh -N -L 7377:127.0.0.1:7377 "$SERVER_SSH"`;
-   open `http://127.0.0.1:7377/settings/server/general` in a browser there (a loopback browser on a server
-   with no password is signed in as the owner); set the password; close the tunnel.
-   Then `$ANNOTARY_URL/login` takes that password on any device.
+1. Report it to the owner with these steps: on their own computer, run `ssh -N -L 7377:127.0.0.1:7377 <server-ssh-host>` (using the server's remote SSH destination, not `local` or `localhost` if your settings run directly on the server); open `http://127.0.0.1:7377/settings/server/general` in a browser on that computer (a loopback connection is signed in as the owner when no password is set); set the password; and close the tunnel. After that, `$ANNOTARY_URL/login` accepts that password on any device.
 2. **stop**
 
 ### P7: a rollback across a schema migration

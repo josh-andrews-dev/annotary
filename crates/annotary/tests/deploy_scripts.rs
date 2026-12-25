@@ -199,7 +199,7 @@ fn health_catches_a_lost_url() {
     );
 }
 
-// spec: S33-06, S33-07
+// spec: S33-06, S33-07, S33-13
 #[cfg(unix)]
 #[test]
 fn the_host_is_a_setting_and_targets_refuse_clearly_without_it() {
@@ -213,6 +213,23 @@ fn the_host_is_a_setting_and_targets_refuse_clearly_without_it() {
             "ok   release runs the installer over stdin as root with the tag",
             "ok   build installs the built binary with the settings",
             "ok   the settings' URL goes to the check",
+            "ok   local release with a tag installs",
+            "ok   local release never invokes ssh",
+            "ok   localhost release with a tag installs",
+            "ok   local release passes quoted optional settings intact",
+            "ok   local build installs",
+            "ok   local build never invokes ssh",
+            "ok   local build archives only committed files",
+            "ok   local build preserves sibling target cache",
+            "ok   local build handles spaces in HOME",
+            "ok   local build aborts if rm -rf of cached src fails",
+            "ok   failed rm -rf prevents extraction",
+            "ok   failed rm -rf prevents compilation",
+            "ok   failed rm -rf prevents sudo install",
+            "ok   local healthy passes",
+            "ok   local health never invokes ssh",
+            "ok   localhost healthy passes without ANNOTARY_URL",
+            "ok   local no verdict fails, even with exit 1",
             "ok   make deploy's check names the keys",
             "ok   make verify-live's check names the keys",
         ],

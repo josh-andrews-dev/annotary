@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """make verify-live (CMD-22): test a build end to end on a throwaway copy of the live store.
 
-Reads the live server's snapshots where they are: on this machine, or on the host SERVER_SSH names
-(over ssh, with sudo there). `make verify-live` gives it the settings (deploy/with_settings.py). One
-run:
+Reads the live server's snapshots where they are: on this machine (when SERVER_SSH is unset,
+local, or localhost), or on the host SERVER_SSH names (over ssh, with sudo there). `make
+verify-live` gives it the settings (deploy/with_settings.py). One run:
 
 1. sweeps copies an earlier, crashed run left behind (`cd-verify-live-*` folders of this user
    whose run is no longer alive);
@@ -47,11 +47,17 @@ import tarfile
 import tempfile
 import time
 
+def resolve_server_ssh(raw: str | None) -> str:
+    """Return the remote ssh host, or '' when unset or targeting this host (`local`/`localhost`)."""
+    value = (raw or "").strip()
+    return "" if value in ("", "local", "localhost") else value
+
+
 # No default: where the live server keeps these is a setting, not something this repo knows.
 LIVE_SNAPSHOT_GLOB = os.environ.get("VERIFY_SNAPSHOT_GLOB") or ""
 LIVE_PORT = 7377
 UNIT = os.environ.get("VERIFY_UNIT") or ""
-SERVER_SSH = os.environ.get("SERVER_SSH") or ""
+SERVER_SSH = resolve_server_ssh(os.environ.get("SERVER_SSH"))
 PREFIX = "cd-verify-live-"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

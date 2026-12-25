@@ -199,5 +199,17 @@ class BrowsersPath(unittest.TestCase):
             self.assertEqual(verify_live.browsers_path({"PLAYWRIGHT_BROWSERS_PATH": "/p"}, platform, "/h"), "/p")
 
 
+class ServerSshResolution(unittest.TestCase):
+    """verify_live treats unset, `local`, and `localhost` SERVER_SSH as local-host execution."""
+
+    def test_local_values_resolve_to_empty(self):
+        for raw in (None, "", "   ", "local", "localhost", " local "):
+            self.assertEqual(verify_live.resolve_server_ssh(raw), "", msg=repr(raw))
+
+    def test_remote_targets_stay_unchanged(self):
+        for raw in ("the-host", "deploy@example.com"):
+            self.assertEqual(verify_live.resolve_server_ssh(raw), raw)
+
+
 if __name__ == "__main__":
     unittest.main()

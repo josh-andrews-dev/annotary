@@ -327,3 +327,99 @@ fn over_ssh_a_run_copies_the_hosts_newest_snapshot_and_checks_production_there()
     assert!(!args.contains("ant_"), "{args}");
     assert!(stdin.contains("Authorization: Bearer ant_"), "{stdin}");
 }
+
+// spec: S33-13
+#[cfg(unix)]
+#[test]
+fn server_ssh_local_and_localhost_read_local_snapshots_without_invoking_ssh() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let snap = fixture_snapshot(dir.path());
+    let host = tempfile::tempdir().unwrap();
+    std::fs::copy(&snap, host.path().join("annotary-20261030T000000Z-s1.tar")).unwrap();
+    let bin_dir = tempfile::tempdir().unwrap();
+    let ssh_stub = bin_dir.path().join("ssh");
+    let ssh_log = host.path().join("ssh-called");
+    std::fs::write(&ssh_stub, format!("#!/bin/bash\necho \"$*\" >> {}\nexit 99\n", ssh_log.display())).unwrap();
+    std::fs::set_permissions(&ssh_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let systemctl_stub = bin_dir.path().join("systemctl");
+    std::fs::write(&systemctl_stub, "#!/bin/sh\necho 'Mon 2026-11-02 05:09:11 UTC'\n").unwrap();
+    std::fs::set_permissions(&systemctl_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Test-only harness that patches verify_live.LIVE_PORT to our isolated loopback 401 stub so
+    // production port selection (7377) stays unchanged and the test never touches a real listener.
+    let harness = host.path().join("run_verify_live.py");
+    std::fs::write(
+        &harness,
+        "import importlib.util, os, sys\n\
+         spec = importlib.util.spec_from_file_location('verify_live', sys.argv[1])\n\
+         mod = importlib.util.module_from_spec(spec)\n\
+         spec.loader.exec_module(mod)\n\
+         mod.LIVE_PORT = int(sys.argv[2])\n\
+         sys.argv = [sys.argv[1], *sys.argv[3:]]\n\
+         sys.exit(mod.main())\n",
+    )
+    .unwrap();
+
+    for target in ["local", "localhost"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stub_port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_bg = Arc::clone(&seen);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_bg = Arc::clone(&done);
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                if done_bg.load(Ordering::Acquire) {
+                    return;
+                }
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                *seen_bg.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let _ =
+                    stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = format!("{}:{}", bin_dir.path().display(), std::env::var("PATH").unwrap());
+        let out = Command::new("python3")
+            .arg(&harness)
+            .arg(repo_root().join("deploy/verify_live.py"))
+            .arg(stub_port.to_string())
+            .arg("--bin")
+            .arg(bin())
+            .arg("--tmp")
+            .arg(tmp.path())
+            .arg("--no-scenarios")
+            .env("PATH", path)
+            .env("SERVER_SSH", target)
+            .env("VERIFY_SNAPSHOT_GLOB", host.path().join("annotary-*.tar"))
+            .env("VERIFY_UNIT", "annotary.service")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        done.store(true, Ordering::Release);
+        let _ = TcpStream::connect(("127.0.0.1", stub_port));
+        server.join().unwrap();
+
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{target}: {v} {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(v["status"], "ok", "{target}: {v}");
+        assert!(!ssh_log.exists(), "ssh must not be called for SERVER_SSH={target}");
+        assert!(v["snapshot"].as_str().unwrap().ends_with("annotary-20261030T000000Z-s1.tar"), "{target}: {v}");
+        assert_eq!(v["production"]["unit_not_restarted"], true, "{target}: {v}");
+        assert_eq!(v["production"]["copied_snapshot_unchanged"], true, "{target}: {v}");
+        assert_eq!(v["production"]["copy_token_rejected_by_live"], true, "{target}: {v}");
+        assert_eq!(v["deleted"], true, "{target}: {v}");
+        assert!(copies(tmp.path()).is_empty(), "{target}: copy was not cleaned up");
+        let req = seen.lock().unwrap();
+        assert!(req.contains("GET /api/v1/me"), "{target}: {req}");
+        assert!(req.contains("Authorization: Bearer ant_"), "{target}: {req}");
+    }
+}
