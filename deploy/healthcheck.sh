@@ -2,8 +2,9 @@
 # Read-only health check for the deployed server. Prints one JSON verdict and exits 0 (healthy),
 # 1 (warning) or 2 (critical). It observes only: it never restarts, writes or deletes anything.
 # It runs on the server's host as root (the store is the `annotary` user's, mode 750, and the env
-# file root's): `make server-health` feeds it to `ssh "$SERVER_SSH" 'sudo -n bash -s'`, and the
-# deploy installs a copy at /opt/annotary/app/healthcheck.sh. Each problem names the playbook in
+# file root's): `make server-health` runs it via `sudo -n bash -s` (locally when `SERVER_SSH` is
+# `local` or `localhost`, otherwise over `ssh "$SERVER_SSH"`), and the deploy installs a copy at
+# /opt/annotary/app/healthcheck.sh. Each problem names the playbook in
 # docs/ops-health-check.md that handles it. ANNOTARY_DATA and ANNOTARY_ENV_FILE override the data
 # dir and the env file (the tests); ANNOTARY_EXPECT_URL is the URL the maintainer's settings say
 # this server has (`make server-health` passes it).

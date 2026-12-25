@@ -159,8 +159,9 @@ e2e: web
 # ---- end ticket 10 ----
 
 # ---- CMD-22: verify a build on a throwaway copy of the live store ----
-# Copies the newest live snapshot (VERIFY_SNAPSHOT_GLOB, over ssh when SERVER_SSH is set), clears its
-# passwords, serves it with this checkout's build on a loopback port, runs verify/scenarios with
+# Copies the newest live snapshot (VERIFY_SNAPSHOT_GLOB, locally when SERVER_SSH is unset, local,
+# or localhost, otherwise over ssh), clears its passwords, serves it with this checkout's build on a
+# loopback port, runs verify/scenarios with
 # Playwright, deletes the copy and prints one JSON verdict. Production is never written.
 # ARGS="--no-scenarios" or a scenario name (ARGS="-- cmd-20") narrow it; screenshots land in
 # target/verify-live/ (real data: never publish them).

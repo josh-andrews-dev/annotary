@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # `make deploy` (project-deploy), run through deploy/with_settings.py from a clean checkout of
-# origin/main on a machine that reaches `ssh $SERVER_SSH` with passwordless sudo. The Makefile then
-# checks health and tags the release. Where it goes and what it installs are settings outside the
-# repo (docs/ops-health-check.md, Settings):
+# origin/main on a machine with passwordless sudo on the target host: either remotely over
+# `ssh $SERVER_SSH`, or directly on the server host when `SERVER_SSH` is `local` or `localhost`.
+# The Makefile then checks health and tags the release. Where it goes and what it installs are
+# settings outside the repo (docs/ops-health-check.md, Settings):
 #
 #   DEPLOY_SOURCE=release   HEAD must carry a tag vX.Y.Z whose release is published: the host runs
 #                           deploy/install-linux.sh vX.Y.Z, which downloads that release and checks
@@ -12,7 +13,7 @@
 #        `make deploy BUMP=...`), stamped into the binary;
 #     2. `git archive HEAD` replaces ~/.cache/annotary-deploy/src on the host, so only committed
 #        files reach it; the cargo target dir beside it stays, so a rebuild is incremental;
-#     3. deploy/build_release.sh builds there as the ssh user (rustup in ~/.cargo/bin) and prints
+#     3. deploy/build_release.sh builds there as the deploy user (rustup in ~/.cargo/bin) and prints
 #        where the binary is;
 #     4. deploy/install-linux.sh --binary, as root, installs it.
 #
@@ -24,6 +25,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 host=${SERVER_SSH:?SERVER_SSH is not set (docs/ops-health-check.md, Settings)}
 source=${DEPLOY_SOURCE:?DEPLOY_SOURCE is not set: release or build (docs/ops-health-check.md, Settings)}
+is_local=0
+case "$host" in
+  local | localhost) is_local=1 ;;
+esac
 ssh_() { ssh -o ConnectTimeout=10 -o BatchMode=yes "$host" "$@"; }
 
 args=(--url "${ANNOTARY_URL:?ANNOTARY_URL is not set}" --link-base "${ANNOTARY_LINK_BASE:?ANNOTARY_LINK_BASE is not set}")
@@ -45,19 +50,33 @@ case "$source" in
     fi
     echo "deploy: installing the published $tag on $host"
     # The script goes over stdin, so the host needs no checkout; the installer checks the download.
-    # shellcheck disable=SC2029  # the arguments are meant to expand here
-    ssh_ "sudo -n bash -s -- $tag$remote_args" < deploy/install-linux.sh
+    if [ "$is_local" -eq 1 ]; then
+      # shellcheck disable=SC2024  # caller reads the repo script and feeds it to sudo over stdin
+      sudo -n bash -s -- "$tag" "${args[@]}" < deploy/install-linux.sh
+    else
+      # shellcheck disable=SC2029  # the arguments are meant to expand here
+      ssh_ "sudo -n bash -s -- $tag$remote_args" < deploy/install-linux.sh
+    fi
     ;;
   build)
-    work='~/.cache/annotary-deploy' # expanded by the host's shell
     version=$(python3 deploy/next_version.py --bump "${BUMP:-patch}")
     echo "deploy: shipping $(git rev-parse --short HEAD) to $host as $version, built on the host"
-    ssh_ "rm -rf $work/src && mkdir -p $work/src"
-    git archive --format=tar HEAD | ssh_ "tar -x -C $work/src"
-    new=$(ssh_ "cd $work/src && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=$work/target deploy/build_release.sh $version")
-    echo "deploy: built $new on $host"
-    # shellcheck disable=SC2029  # the arguments are meant to expand here
-    ssh_ "sudo -n bash $work/src/deploy/install-linux.sh --binary $new --src $work/src$remote_args"
+    if [ "$is_local" -eq 1 ]; then
+      work="${HOME:?HOME is not set}/.cache/annotary-deploy"
+      rm -rf "$work/src" && mkdir -p "$work/src"
+      git archive --format=tar HEAD | tar -x -C "$work/src"
+      new=$(cd "$work/src" && PATH="$HOME/.cargo/bin:$PATH" CARGO_TARGET_DIR="$work/target" deploy/build_release.sh "$version")
+      echo "deploy: built $new on $host"
+      sudo -n bash "$work/src/deploy/install-linux.sh" --binary "$new" --src "$work/src" "${args[@]}"
+    else
+      work='~/.cache/annotary-deploy' # expanded by the host's shell
+      ssh_ "rm -rf $work/src && mkdir -p $work/src"
+      git archive --format=tar HEAD | ssh_ "tar -x -C $work/src"
+      new=$(ssh_ "cd $work/src && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=$work/target deploy/build_release.sh $version")
+      echo "deploy: built $new on $host"
+      # shellcheck disable=SC2029  # the arguments are meant to expand here
+      ssh_ "sudo -n bash $work/src/deploy/install-linux.sh --binary $new --src $work/src$remote_args"
+    fi
     ;;
   *)
     echo "deploy: DEPLOY_SOURCE is '$source'; use release or build" >&2

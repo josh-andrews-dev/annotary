@@ -327,3 +327,41 @@ fn over_ssh_a_run_copies_the_hosts_newest_snapshot_and_checks_production_there()
     assert!(!args.contains("ant_"), "{args}");
     assert!(stdin.contains("Authorization: Bearer ant_"), "{stdin}");
 }
+
+// spec: S33-13
+#[cfg(unix)]
+#[test]
+fn server_ssh_local_and_localhost_read_local_snapshots_without_invoking_ssh() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let snap = fixture_snapshot(dir.path());
+    let host = tempfile::tempdir().unwrap();
+    std::fs::copy(&snap, host.path().join("annotary-20261030T000000Z-s1.tar")).unwrap();
+    let bin_dir = tempfile::tempdir().unwrap();
+    let ssh_stub = bin_dir.path().join("ssh");
+    let ssh_log = host.path().join("ssh-called");
+    std::fs::write(&ssh_stub, format!("#!/bin/bash\necho \"$*\" >> {}\nexit 99\n", ssh_log.display())).unwrap();
+    std::fs::set_permissions(&ssh_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let systemctl_stub = bin_dir.path().join("systemctl");
+    std::fs::write(&systemctl_stub, "#!/bin/sh\necho 'Mon 2026-11-02 05:09:11 UTC'\n").unwrap();
+    std::fs::set_permissions(&systemctl_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for target in ["local", "localhost"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = format!("{}:{}", bin_dir.path().display(), std::env::var("PATH").unwrap());
+        let out = verify_settings(tmp.path())
+            .env("PATH", path)
+            .env("SERVER_SSH", target)
+            .env("VERIFY_SNAPSHOT_GLOB", host.path().join("annotary-*.tar"))
+            .env("VERIFY_UNIT", "annotary.service")
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!ssh_log.exists(), "ssh must not be called for SERVER_SSH={target}");
+        assert!(v["snapshot"].as_str().unwrap().ends_with("annotary-20261030T000000Z-s1.tar"), "{target}: {v}");
+        assert_eq!(v["production"]["unit_not_restarted"], true, "{target}: {v}");
+        assert_eq!(v["production"]["copied_snapshot_unchanged"], true, "{target}: {v}");
+        assert_eq!(v["deleted"], true, "{target}: {v}");
+        assert!(copies(tmp.path()).is_empty(), "{target}: copy was not cleaned up");
+    }
+}

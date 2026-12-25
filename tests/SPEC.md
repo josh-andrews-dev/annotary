@@ -503,6 +503,7 @@ Notes: `docs/dev/member-settings.md`, `docs/dev/web-settings.md`.
 - S33-10 — filling in a key the env file lacks, on a host with a store, refuses with nothing changed unless the value matches what the running server's health answer says the store holds, `none` matching no value; no answer also refuses; `--accept-new-url` or editing the file is the deliberate change, and a first install has nothing to compare with
 - S33-11 — the new binary runs its `--version` and `--print-schema-version` as `nobody` from a world-readable copy, never as root, on both the release and the `--binary` path, and a rollback asks the previous binary as `annotary`
 - S33-12 — a deploy keeps the installed health check as `healthcheck.sh.prev` and a rollback restores it with the unit; a first install has no previous copy to keep or restore
+- S33-13 — with `SERVER_SSH` set to `local` or `localhost`, `make deploy`, `make server-health` and `make verify-live` run directly on the local host via `sudo -n` without invoking `ssh`, preserving release/build checks, archive-only builds and verdict handling, while remote `SERVER_SSH` targets keep SSH behavior unchanged
 <!-- ---- end M4 ---- -->
 <!-- ---- M3 ---- -->
 ## M3 — releases and the update notice
