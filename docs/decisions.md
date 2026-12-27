@@ -701,3 +701,12 @@ blob otherwise. Rejected returning 403 for a blob named by another Vault, becaus
 that the blob exists. Rejected tying blobs to a Vault in storage, because Tenant-wide deduplication
 (story 54) requires one copy per hash. An uploaded blob that has not yet been committed is
 unreadable until a Version names it; no client reads one back before its commit.
+
+## 2026-12-25: local-host deploy, health, and live verification reuse `SERVER_SSH`
+
+Chose to support `local` and `localhost` as values of `SERVER_SSH` across `deploy/deploy.sh`,
+`deploy/server_health.sh`, and `deploy/verify_live.py` so `make deploy`, `make server-health`,
+and `make verify-live` run directly on the server host without SSH; rejected a separate
+`DEPLOY_LOCAL=1` setting because keeping `SERVER_SSH` as the single target key avoids changing
+`deploy/with_settings.py`'s required-key checks and lets one `deploy.env` serve all three
+targets.
