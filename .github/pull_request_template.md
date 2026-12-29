@@ -31,8 +31,8 @@ Monitoring changes: <!-- what changed in how production behaves or is watched, o
 
 ## Copy
 
-<!-- How the user-facing text this change adds or changes was written (the copy pass's record), or "None: <why>" when it changes none. The `copy` check fails until this section is filled in, or if it says "None" when the change adds lines to a product-text path. -->
+<!-- Optional: record how major user-flow, brand, or public copy was written. Omit or leave blank for routine strings or non-copy changes. -->
 
 ## Lessons
 
-<!-- What this change taught that the repo should keep, or "None". The `lessons` check fails until this section is filled in. -->
+<!-- Optional: what this change taught that the repo should keep. Omit or leave blank when there are no lessons. -->

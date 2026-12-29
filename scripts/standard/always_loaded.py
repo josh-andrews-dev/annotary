@@ -8,6 +8,7 @@ The set each harness loads:
 - Claude Code and Grok: CLAUDE.md (and .claude/CLAUDE.md) with its `@` imports, AGENTS.md for
   Grok, and every Markdown file under .claude/rules (the link to .agents/rules is followed);
 - Antigravity: AGENTS.md, GEMINI.md and the .agents/rules/*.md files marked `trigger: always_on`;
+- Codex: AGENTS.md (plus global rules);
 - Muse: AGENTS.md.
 Each set also carries the global rules' budget (global.md), read from ~/.agents/rules/budget.json
 where the machine has one, or else, as on a GitHub-hosted runner, from budget.json beside this
@@ -31,7 +32,7 @@ PINNED_BUDGET = os.path.join(HERE, "budget.json")
 # The deployed budget.json's key names; the pinned copy beside this script uses the same ones.
 BUDGET_KEYS = ("global_md_bytes", "file_bytes_max", "combined_tokens_max", "bytes_per_token", "lines_warn")
 STANDARD_FILES = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/rules/standard.md"}
-HARNESSES = ("Claude Code", "Grok", "Antigravity", "Muse")
+HARNESSES = ("Claude Code", "Grok", "Antigravity", "Codex", "Muse")
 # Claude Code follows `@path` imports up to five hops deep; one inside a code span or block is text.
 IMPORT = re.compile(r"(?:^|\s)@((?:\.{0,2}/)?[\w.\-/]+)")
 MAX_IMPORT_DEPTH = 5
@@ -204,6 +205,7 @@ def harness_sets(root, paths):
         "Claude Code": claude,
         "Grok": agents + [p for p in claude if p not in agents],
         "Antigravity": agents + (["GEMINI.md"] if "GEMINI.md" in paths else []) + always_on,
+        "Codex": agents,
         "Muse": agents,
     }
 
