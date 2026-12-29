@@ -118,7 +118,8 @@ while read -r local_ref local_sha _remote_ref _remote_sha; do
     continue
   fi
   range="$local_sha$(printf '%s\n' "$listing" | sed -n 's/^-\([0-9a-f]*\).*/ ^\1/p' | tr -d '\n')"
-  if ! gitleaks_git --no-banner --redact --log-level warn --log-opts "$range" </dev/null; then
+  # Git otherwise hides binary additions behind a summary or a text conversion.
+  if ! gitleaks_git --no-banner --redact --log-level warn --log-opts "--root --text --no-textconv $range" </dev/null; then
     refuse "gitleaks flagged the commits for ${local_ref} (or could not scan them)"
   fi
   # gitleaks git reads diffs only, so each whole commit object (headers and message) too.

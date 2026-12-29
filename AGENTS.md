@@ -30,6 +30,12 @@ Tracker: this repo's GitHub Issues. A contributor's rules are in `CONTRIBUTING.m
 - `CMD-n` in comments and tests is the old, private tracker's ID; it stays as the link to its
   entry in `docs/decisions.md` and `docs/dev/`.
 
+## Public repository
+
+Because this is a public repo, never include private hostnames, networks, paths, private repos,
+profiles, emails, or personal details in commits, files, PRs, issues, comments, or release notes;
+use "a Linux host" or "a Mac" in evidence.
+
 ## Rules
 
 - The CLI talks to the server over HTTP only and never opens the store. Pure helpers from

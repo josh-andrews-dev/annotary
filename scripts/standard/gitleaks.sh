@@ -125,7 +125,9 @@ case "${1:-}" in
     # The later steps (a hook test that runs `gitleaks`) find this one by name.
     echo "$bin" >> "${GITHUB_PATH:-/dev/null}"
     PATH="$bin:$PATH"
-    gitleaks_git --redact --no-banner
+    # --log-opts replaces Gitleaks' defaults. Keep the full history and include type changes
+    # (a symlink can become a binary file). Request raw additions even for binary paths.
+    gitleaks_git --redact --no-banner --log-opts "--full-history --all --diff-filter=uxdb --root --text --no-textconv"
     # A pull request's checkout is its merge commit: scan what it and each merge on the branch
     # add, as pre-push does. Diffing a merge against one parent would report the other side's
     # lines under the merge's commit, past any commit-pinned .gitleaksignore entry.

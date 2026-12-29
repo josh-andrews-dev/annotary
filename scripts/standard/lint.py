@@ -6,7 +6,8 @@
 Checks: the Makefile's pipefail shell line; no Python embedded in committed shell scripts; no
 hand-set app versions; skill file sizes (always_loaded.py holds the rest); documents at the root; the pre-commit
 and pre-push hooks; no GitHub-hosted Linux or Windows runner in a private workflow (GitHub-hosted
-macos-* runners are allowed); no GitHub cache on a self-hosted job or composite action; broken links in active docs, missing paths in README.md, AGENTS.md and the
+macos-* runners are allowed); no GitHub cache on a self-hosted job or composite action; inline
+reasons on lint suppressions and tracker IDs on TODO/HACK comments on changed lines; broken links in active docs, missing paths in README.md, AGENTS.md and the
 rules, and missing make targets in README.md and AGENTS.md (the rest of docs/ is the weekly
 documentation sweep's; checking it here failed most repos on design notes that name planned files);
 the recorded standard version is the latest repo-standard tag.
@@ -375,7 +376,10 @@ def _split_expr(part, separator):
     yield part[start:].strip()
 
 
-def _runner_literals(expr):
+MATRIX_KEY = re.compile(r"\s*(?:\.\s*([\w-]+)|\[\s*'([^']+)'\s*\])")
+
+
+def _runner_literals(expr, matrix):
     # Only the final operand of an && chain can return a nonempty label.
     # Each || alternative can supply one. Predicate arguments never select a runner.
     pending = [(expr[3:-2].strip(), None, "")]
@@ -390,6 +394,19 @@ def _runner_literals(expr):
         branches = [list(_split_expr(alt, "&&"))[-1] for alt in _split_expr(part, "||")]
         if branches != [part]:
             pending.extend((branch, selector, access) for branch in reversed(branches))
+            continue
+        if matrix and part[:6].lower() == "matrix":
+            remaining = part[6:] + access
+            keys = []
+            while remaining:
+                key = MATRIX_KEY.match(remaining)
+                if not key:
+                    break
+                keys.append((key[1] or key[2]).lower())
+                remaining = remaining[key.end():]
+            if not remaining:
+                for value in matrix.get(tuple(keys), ()):
+                    yield value, selector
             continue
         call = re.fullmatch(r"(fromJSON|format)?\s*\((.*)\)(.*)", part, re.I | re.S)
         if not call:
@@ -407,16 +424,16 @@ def _runner_literals(expr):
                     continue
                 args = values[index]
             else:
-                expanded = _format_templates(values)
+                expanded = _format_templates(values, matrix)
                 for item in reversed(expanded):
                     pending.append((item, selector, access))
                 continue
         pending.append((args.strip(), selector, access))
 
 
-def _expr_part_known_strings(part):
+def _expr_part_known_strings(part, matrix):
     alts = []
-    for lit, sel in _runner_literals("${{ " + part + " }}"):
+    for lit, sel in _runner_literals("${{ " + part + " }}", matrix):
         if sel is not None:
             for s in _json_string_values(lit, sel):
                 if s not in alts:
@@ -426,10 +443,10 @@ def _expr_part_known_strings(part):
     return alts
 
 
-def _format_templates(values):
+def _format_templates(values, matrix):
     if not values:
         return []
-    templates = _expr_part_known_strings(values[0])
+    templates = _expr_part_known_strings(values[0], matrix)
     if not templates:
         return [values[0].strip()]
     all_results = []
@@ -439,7 +456,7 @@ def _format_templates(values):
         for i in range(1, len(parts), 2):
             token = parts[i]
             index = int(token[1:-1]) + 1
-            alts = _expr_part_known_strings(values[index]) if index < len(values) else []
+            alts = _expr_part_known_strings(values[index], matrix) if index < len(values) else []
             alts = alts or [token]
             tail = parts[i + 1]
             next_results = []
@@ -509,18 +526,6 @@ def _expand_partial_token(tok, exprs, single_quoted, double_quoted, resolver):
                     return None
         results = next_results
     return results
-
-
-def _expr_known_strings(expr):
-    vals = []
-    for literal, selector in _runner_literals(expr):
-        if selector is not None:
-            for s in _json_string_values(literal, selector):
-                if s not in vals:
-                    vals.append(s)
-        elif literal not in vals:
-            vals.append(literal)
-    return vals or ["%EXPR%"]
 
 
 def _expr_complete_values(part, allow_json_list=False):
@@ -625,7 +630,7 @@ def _expr_complete_values(part, allow_json_list=False):
     return [r.strip() for r in results if r.strip()] or None
 
 
-def hosted_families(value):
+def hosted_families(value, matrix=None):
     exprs = []
 
     def stash(m):
@@ -658,7 +663,7 @@ def hosted_families(value):
         full = EXPR_TOKEN.fullmatch(tok)
         if full:
             expr = _unescape_expr(exprs[int(full.group(1))], single_quoted, double_quoted)
-            for literal, selector in _runner_literals(expr):
+            for literal, selector in _runner_literals(expr, matrix):
                 if selector is not None:
                     for f in _json_hosted_families(literal, selector):
                         if f not in found:
@@ -668,7 +673,10 @@ def hosted_families(value):
                     if f and f not in found:
                         found.append(f)
         elif EXPR_TOKEN.search(tok):
-            expanded = _expand_partial_token(tok, exprs, single_quoted, double_quoted, _expr_known_strings) or []
+            def known_strings(expr):
+                return _expr_part_known_strings(expr[3:-2], matrix) or ["%EXPR%"]
+
+            expanded = _expand_partial_token(tok, exprs, single_quoted, double_quoted, known_strings) or []
             for candidate in expanded:
                 f = _hosted_match(candidate, HOSTED_DYNAMIC_OR_EXPR_LABEL)
                 if f and f not in found:
@@ -718,11 +726,128 @@ def is_hosted_macos_runner(value):
     return bool(HOSTED_MACOS_DYNAMIC_OR_EXPR_LABEL.fullmatch(tok))
 
 
+MATRIX_FLOW_TOKEN = re.compile(r"""'(?:[^']|'')*'|"(?:[^"\\]|\\.)*"|[\[\]{},]""")
+
+
+def _matrix_flow_value(lines, index, value):
+    parts = []
+    depth = 0
+    while True:
+        parts.append(value)
+        for match in MATRIX_FLOW_TOKEN.finditer(value):
+            token = match.group()
+            if token in ("[", "{"):
+                depth += 1
+            elif token in ("]", "}"):
+                depth -= 1
+        if depth <= 0 or index + 1 == len(lines):
+            return " ".join(parts), index
+        index += 1
+        value = without_yaml_comment(lines[index]).strip()
+
+
+def _matrix_flow_items(body):
+    # Commas inside an object, quoted scalar or expression belong to the same entry.
+    start = depth = 0
+    for match in MATRIX_FLOW_TOKEN.finditer(body):
+        token = match.group()
+        if token in ("[", "{"):
+            depth += 1
+        elif token in ("]", "}"):
+            depth -= 1
+        elif token == "," and not depth:
+            yield body[start:match.start()].strip()
+            start = match.end()
+    yield body[start:].strip()
+
+
+def _job_runner_matrix(job):
+    """Return the job's runs-on index and static matrix scalars by property path."""
+    values = {}
+    block_lists = {}
+    parents = []
+    pending = []
+    runner_index = None
+    flow_end = -1
+    for i, _, _, code, indent in _iter_non_scalar_lines(job):
+        if i <= flow_end or not code.strip():
+            continue
+        item = LIST_ITEM.match(code)
+        while parents:
+            column, key, _ = parents[-1]
+            if column < indent or (column == indent and item and key is not None):
+                break
+            parents.pop()
+        path = tuple(key for _, key, _ in parents if key is not None)
+        value = code.strip()
+        if item:
+            value = code[item.end():].strip()
+            nested = LIST_ITEM.match(value)
+            if len(path) == 3 and (not value or nested):
+                # A bare dash or the first dash in "- - label" starts one nested label list.
+                parents.append((indent, None, i))
+                if nested:
+                    value = value[nested.end():].strip()
+            indent = item.end()
+        if not path and RUNS_ON.match(code):
+            runner_index = i
+        pair = re.fullmatch(r"""([\w-]+|'[^']+'|"[^"]+")\s*:(?:\s+(.*))?""", value)
+        if pair:
+            key, value = pair.groups()
+            key = scalar(key).lower()
+            if not value:
+                parents.append((indent, key, i))
+                continue
+            path += (key,)
+        if path[:1] != ("strategy",) or not value:
+            continue
+        if BLOCK_SCALAR_HEADER.fullmatch(value):
+            value = _decode_block_scalar(job, i, len(item[1]) if item and not pair else indent, value)
+        elif value.startswith(("[", "{")):
+            value, flow_end = _matrix_flow_value(job, i, value)
+        nested_item = bool(parents) and parents[-1][1] is None
+        if item and not pair and (len(path) > 3 or nested_item):
+            block_lists.setdefault((path, parents[-1][2]), []).append(value)
+        else:
+            pending.append((path, value, bool(item) or nested_item))
+
+    def add_list(path, children, axis):
+        # Axis entries are alternatives. A list within one entry supplies simultaneous labels.
+        if axis or not any(scalar(c).lower() == "self-hosted" for c in children):
+            pending.extend((path, child, True) for child in children)
+
+    for (path, _), children in block_lists.items():
+        add_list(path, children, False)
+    while pending:
+        path, value, is_item = pending.pop()
+        if value.startswith("{") and value.endswith("}"):
+            for entry in _matrix_flow_items(value[1:-1]):
+                key, sep, child = entry.partition(":")
+                if sep:
+                    pending.append((path + (scalar(key).lower(),), child.strip(), False))
+        elif value.startswith("[") and value.endswith("]"):
+            add_list(path, list(_matrix_flow_items(value[1:-1])), not is_item and len(path) == 3)
+        elif path[:2] == ("strategy", "matrix") and len(path) > 2 and path[2] != "exclude":
+            keys = path[3:] if path[2] == "include" else path[2:]
+            if keys and value and "${{" not in value:
+                values.setdefault(keys, []).append(scalar(value))
+    return runner_index, values
+
+
 def check_workflows(root, paths, problems):
     public = is_public(root)
     for p in paths:
         if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml")):
-            lines = read(root, p).splitlines()
+            text = read(root, p)
+            lines = text.splitlines()
+            matrices = {}
+            if not public and "matrix" in text.lower():
+                jobs, _, _ = workflow_structure(text)
+                for start, end, runner, _ in jobs:
+                    if "matrix" in runner.lower():
+                        index, matrix = _job_runner_matrix(lines[start:end])
+                        if index is not None:
+                            matrices[start + index] = matrix
             # Skip only step `run:` shell bodies and already-decoded `runs-on:` block scalars;
             # keep other scalars (such as matrix entries like `- >-\n  self-hosted`) visible.
             for i, n, _, code, _ in _iter_non_scalar_lines(lines, step_run_and_runs_on_only=True):
@@ -737,7 +862,8 @@ def check_workflows(root, paths, problems):
                         problems.append("%s:%d: a public repo's jobs run on GitHub-hosted runners only; a fork's "
                                         "pull request would run its code on this self-hosted runner" % (p, n))
                     continue
-                disallowed = [f for f in hosted_families(value) if f in PRIVATE_DISALLOWED_HOSTED_FAMILIES]
+                disallowed = [f for f in hosted_families(value, matrices.get(i))
+                              if f in PRIVATE_DISALLOWED_HOSTED_FAMILIES]
                 if disallowed:
                     problems.append("%s:%d: GitHub-hosted %s runner is not allowed in private repositories. "
                                     "Use a home runner (only GitHub-hosted macos-* runners are allowed)."
@@ -1454,8 +1580,742 @@ def check_standard_version(root, paths, problems):
                     "before other changes (L12): in its own pull request, run `%s`" % (what, latest, UPGRADE))
 
 
+# ── changed-line code comments (P16 / R39) ───────────────────────────────────────────
+# On added/modified lines, lint suppressions require an inline reason on the same line, and
+# TODO/HACK comments require a tracker ID. Pre-existing lines on the base branch never block.
+
+COMMENT_SKIP_FOLDERS = {"node_modules", "vendor", "vendored", "third_party", "third-party", "Pods",
+                        "Carthage", "DerivedData", ".build", "generated", "__generated__", ".venv", "venv"}
+COMMENT_SKIP_ROOT_FOLDERS = {"build", "dist"}
+COMMENT_SKIP_PREFIXES = ("docs/archive/", "scripts/design/")
+COMMENT_LOCK_NAMES = {"Cargo.lock", "Gemfile.lock", "Package.resolved", "Podfile.lock", "bun.lock",
+                      "bun.lockb", "composer.lock", "flake.lock", "go.sum", "npm-shrinkwrap.json",
+                      "package-lock.json", "pnpm-lock.yaml", "poetry.lock", "uv.lock", "yarn.lock"}
+COMMENT_GENERATED_NAME = re.compile(r"\.(min\.(js|css)|map|pbxproj)$|\.generated\.|\.g\.dart$|\.pb\.go$|_pb2\.py$")
+COMMENT_GENERATED_MARK = re.compile(rb"@generated|Code generated .* DO NOT EDIT")
+
+# (styles, single_quote, triple_quotes, backtick_mode, char_quote, shell_hash,
+#  nested_block, rust_raw, js_regex, html_mode)
+# backtick_mode: None, "line" (shell), "multiline" (JS/TS template), or "raw" (Go raw string)
+# html_mode: None, "html" (tag-only attribute quotes), or "sfc" (HTML template + <script>/<style>)
+_PY_PROFILE = (frozenset({"hash"}), True, ('"""', "'''"), None, False, False, False, False, False, None)
+_SHELL_PROFILE = (frozenset({"hash"}), True, (), "line", False, True, False, False, False, None)
+_HASH_PROFILE = (frozenset({"hash"}), True, (), None, False, False, False, False, False, None)
+_JS_PROFILE = (frozenset({"slash", "block"}), True, (), "multiline", False, False, False, False, True, None)
+_SWIFT_PROFILE = (frozenset({"slash", "block"}), False, ('"""',), None, False, False, True, False, False, None)
+_RUST_PROFILE = (frozenset({"slash", "block"}), False, (), None, True, False, True, True, False, None)
+_C_PROFILE = (frozenset({"slash", "block"}), False, (), None, True, False, False, False, False, None)
+_GO_PROFILE = (frozenset({"slash", "block"}), False, (), "raw", True, False, False, False, False, None)
+_PHP_PROFILE = (frozenset({"slash", "block", "hash"}), True, (), None, False, False, False, False, False, None)
+_CSS_PROFILE = (frozenset({"block"}), True, (), None, False, False, False, False, False, None)
+_SCSS_PROFILE = (frozenset({"slash", "block"}), True, (), None, False, False, False, False, False, None)
+_DASH_PROFILE = (frozenset({"dash"}), True, (), None, False, False, False, False, False, None)
+_HTML_PROFILE = (frozenset({"html"}), True, (), None, False, False, False, False, False, "html")
+_SFC_PROFILE = (frozenset({"html", "slash", "block"}), True, (), "multiline", False, False, False, False, True, "sfc")
+
+JS_REGEX_KEYWORDS = frozenset({
+    "return", "typeof", "void", "delete", "throw", "new", "in", "instanceof",
+    "case", "of", "yield", "await", "else", "do",
+})
+SHELL_HEREDOC = re.compile(
+    r"<<(-?)[ \t]*(?:'([^'\r\n]+)'|\"([^\"\r\n]+)\"|\\([A-Za-z0-9_.-]+)|([A-Za-z_][A-Za-z0-9_.-]*))"
+)
+RUST_RAW_START = re.compile(r'(?:br|cr|r)(#*)"')
+
+COMMENT_PROFILES_BY_EXT = {
+    ".py": _PY_PROFILE, ".pyi": _PY_PROFILE,
+    ".sh": _SHELL_PROFILE, ".bash": _SHELL_PROFILE, ".zsh": _SHELL_PROFILE,
+    ".fish": _SHELL_PROFILE, ".awk": _SHELL_PROFILE, ".mk": _SHELL_PROFILE, ".cmake": _SHELL_PROFILE,
+    ".yml": _HASH_PROFILE, ".yaml": _HASH_PROFILE, ".toml": _HASH_PROFILE,
+    ".rb": _HASH_PROFILE, ".pl": _HASH_PROFILE, ".pm": _HASH_PROFILE, ".r": _HASH_PROFILE,
+    ".tf": _HASH_PROFILE, ".hcl": _HASH_PROFILE, ".ini": _HASH_PROFILE,
+    ".cfg": _HASH_PROFILE, ".conf": _HASH_PROFILE, ".nix": _HASH_PROFILE, ".ps1": _HASH_PROFILE,
+    ".js": _JS_PROFILE, ".jsx": _JS_PROFILE, ".mjs": _JS_PROFILE, ".cjs": _JS_PROFILE,
+    ".ts": _JS_PROFILE, ".tsx": _JS_PROFILE, ".mts": _JS_PROFILE, ".cts": _JS_PROFILE,
+    ".jsonc": _JS_PROFILE, ".json5": _JS_PROFILE,
+    ".swift": _SWIFT_PROFILE,
+    ".c": _C_PROFILE, ".h": _C_PROFILE, ".cc": _C_PROFILE, ".cpp": _C_PROFILE, ".cxx": _C_PROFILE,
+    ".hh": _C_PROFILE, ".hpp": _C_PROFILE, ".hxx": _C_PROFILE, ".m": _C_PROFILE, ".mm": _C_PROFILE,
+    ".rs": _RUST_PROFILE, ".java": _C_PROFILE, ".kt": _C_PROFILE, ".kts": _C_PROFILE,
+    ".cs": _C_PROFILE, ".dart": _C_PROFILE, ".zig": _C_PROFILE, ".scala": _C_PROFILE,
+    ".groovy": _C_PROFILE, ".gradle": _C_PROFILE, ".proto": _C_PROFILE,
+    ".go": _GO_PROFILE,
+    ".php": _PHP_PROFILE,
+    ".css": _CSS_PROFILE,
+    ".scss": _SCSS_PROFILE, ".sass": _SCSS_PROFILE, ".less": _SCSS_PROFILE,
+    ".sql": _DASH_PROFILE, ".lua": _DASH_PROFILE, ".hs": _DASH_PROFILE,
+    ".html": _HTML_PROFILE, ".htm": _HTML_PROFILE,
+    ".vue": _SFC_PROFILE, ".svelte": _SFC_PROFILE,
+}
+COMMENT_PROFILES_BY_NAME = {
+    "Makefile": _SHELL_PROFILE, "GNUmakefile": _SHELL_PROFILE, "Dockerfile": _SHELL_PROFILE,
+    "Containerfile": _SHELL_PROFILE, "Justfile": _SHELL_PROFILE, "Brewfile": _SHELL_PROFILE,
+    "Gemfile": _HASH_PROFILE, "Podfile": _HASH_PROFILE, "Fastfile": _HASH_PROFILE, "Rakefile": _HASH_PROFILE,
+}
+
+# Python/Ruff/Flake8/Mypy/Pylint directives inside `#` comments.
+NOQA_DIR = re.compile(
+    r"#\s*(?:(?:ruff|flake8)\s*:\s*)?noqa\b(?:\s*:\s*(?:[A-Z]{1,6}[0-9]{1,5}|ALL)(?:[\s,]+(?:[A-Z]{1,6}[0-9]{1,5}|ALL))*)?",
+    re.I,
+)
+TYPE_IGNORE_DIR = re.compile(r"#\s*type\s*:\s*ignore\b(?:\s*\[[^\]]*\])?", re.I)
+PYLINT_DIR = re.compile(
+    r"#\s*pylint\s*:\s*disable(?:-next|-line)?\b(?:\s*[:=]\s*[A-Za-z0-9_][\w-]*(?:\s*,\s*[A-Za-z0-9_][\w-]*)*)?",
+    re.I,
+)
+HASH_DIRECTIVES = [
+    ("# noqa", NOQA_DIR),
+    ("# type: ignore", TYPE_IGNORE_DIR),
+    ("# pylint: disable", PYLINT_DIR),
+]
+ANY_HASH_DIRECTIVE_START = re.compile(
+    r"^\s*(?:" + "|".join(p.pattern for _, p in HASH_DIRECTIVES) + r")",
+    re.I,
+)
+
+# SwiftLint and ESLint directives at the start of `//`, `/* ... */` or `<!-- ... -->` comments.
+SWIFTLINT_DIR = re.compile(
+    r"^\s*swiftlint\s*:\s*disable(?::(?:next|this|previous))?(?:\s+[a-z][a-z0-9_]*)*",
+    re.I,
+)
+ESLINT_RULE = r"(?:@[\w.-]+/)?(?:[A-Za-z0-9_][\w.-]*/)*[A-Za-z0-9_][\w.-]*"
+ESLINT_DIR = re.compile(
+    r"^\s*eslint-disable(?:-next-line|-line)?(?:\s+" + ESLINT_RULE + r"(?:\s*,\s*" + ESLINT_RULE + r")*)?",
+    re.I,
+)
+SEPARATED_REASON = re.compile(r"^\s*(?:--|—|–|;|//|\(|\s-\s|-\s+)(.*)$")
+
+# TODO / HACK markers inside comment text.
+TODO_HACK_START = re.compile(r"^\s*(TODO|HACK)\b")
+TODO_HACK_MARK = re.compile(r"\b(TODO|HACK)\s*[:(]")
+TRACKER_ID = re.compile(r"(?<![A-Z0-9-])([A-Z]{2,6})-\d+\b")
+PUBLIC_ISSUE_ID = re.compile(r"(?<![A-Za-z0-9_])#\d+\b")
+NON_TRACKER_PREFIXES = frozenset({
+    "UTF", "ISO", "SHA", "RFC", "IEEE", "HTTP", "TLS", "SSL", "AES", "RSA", "CVE", "CWE",
+})
+
+
+def _unquote_git_path(path):
+    path = path[:-1] if path.endswith("\t") else path
+    if not path.startswith('"'):
+        return path
+    names = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+    raw = path[1:-1].encode("utf-8", "surrogateescape")
+    out = bytearray()
+    i = 0
+    while i < len(raw):
+        if raw[i] != 92:
+            out.append(raw[i])
+            i += 1
+        elif chr(raw[i + 1]) in names:
+            out.append(names[chr(raw[i + 1])])
+            i += 2
+        else:
+            out.append(int(raw[i + 1:i + 4], 8))
+            i += 4
+    return out.decode("utf-8", "surrogateescape")
+
+
+def _changed_targets(root, paths, problems):
+    """Return {path: set of changed 1-based line numbers, or None for whole file}."""
+    ci_base = os.environ.get("GITHUB_BASE_REF")
+    ref = ("origin/" + ci_base) if ci_base else None
+    if ref is None:
+        has_origin = subprocess.run(["git", "-C", root, "rev-parse", "-q", "--verify", "origin/main^{commit}"],
+                                    capture_output=True).returncode == 0
+        if not has_origin:
+            return {p: None for p in paths}
+        ref = "origin/main"
+    if subprocess.run(["git", "-C", root, "rev-parse", "-q", "--verify", ref + "^{commit}"],
+                      capture_output=True).returncode != 0:
+        problems.append("changed-line check: cannot find %s to compare against (in CI, check out with fetch-depth: 0)"
+                        % ref)
+        return {}
+    mb = subprocess.run(["git", "-C", root, "merge-base", ref, "HEAD"], capture_output=True)
+    if mb.returncode != 0:
+        problems.append("changed-line check: no merge base between %s and HEAD (in CI, check out with fetch-depth: 0)"
+                        % ref)
+        return {}
+    base = mb.stdout.decode().strip()
+    diff = subprocess.run(
+        ["git", "-C", root, "-c", "core.quotePath=false", "diff", "--text", "--unified=0",
+         "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
+         "--find-renames", "--diff-filter=d", "--ignore-submodules=all",
+         "--src-prefix=a/", "--dst-prefix=b/", base, "--"],
+        capture_output=True,
+    )
+    if diff.returncode != 0:
+        problems.append("changed-line check: `git diff` failed: %s"
+                        % diff.stderr.decode("utf-8", "replace").strip())
+        return {}
+    changed = {}
+    path = None
+    body = 0
+    for line in diff.stdout.decode("utf-8", "surrogateescape").split("\n"):
+        if body:
+            if not line.startswith("\\"):
+                body -= 1
+            continue
+        if line.startswith("+++ "):
+            name = _unquote_git_path(line[4:])
+            path = name[2:] if name.startswith("b/") else None
+            continue
+        m = re.match(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if m and path:
+            removed = int(m.group(1)) if m.group(1) is not None else 1
+            added = int(m.group(3)) if m.group(3) is not None else 1
+            changed.setdefault(path, set()).update(range(int(m.group(2)), int(m.group(2)) + added))
+            body = removed + added
+    untracked = subprocess.run(["git", "-C", root, "ls-files", "--others", "--exclude-standard", "-z"],
+                               capture_output=True)
+    if untracked.returncode == 0:
+        for p in untracked.stdout.decode("utf-8", "surrogateescape").split("\0"):
+            if p:
+                changed[p] = None
+    return {p: lines for p, lines in changed.items() if lines is None or lines}
+
+
+def _comment_skipped_by_name(path, own):
+    parts = path.split("/")
+    name = parts[-1]
+    return (path in own
+            or path.startswith(COMMENT_SKIP_PREFIXES)
+            or name in COMMENT_LOCK_NAMES or name.endswith((".lock", "-lock.json", "-lock.yaml"))
+            or (parts[0] in COMMENT_SKIP_ROOT_FOLDERS and len(parts) > 1)
+            or any(p in COMMENT_SKIP_FOLDERS for p in parts[:-1])
+            or COMMENT_GENERATED_NAME.search(name) is not None)
+
+
+def _comment_attribute_skips(root, paths):
+    if not paths:
+        return set()
+    result = subprocess.run(
+        ["git", "-C", root, "check-attr", "-z", "--stdin", "linguist-generated", "linguist-vendored"],
+        input="\0".join(paths).encode("utf-8", "surrogateescape") + b"\0",
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        return set()
+    fields = result.stdout.decode("utf-8", "surrogateescape").split("\0")
+    return {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] in ("set", "true")}
+
+
+def _comment_profile(path, first_line):
+    name = os.path.basename(path)
+    if path.startswith(".githooks/"):
+        return _SHELL_PROFILE
+    if name in COMMENT_PROFILES_BY_NAME:
+        return COMMENT_PROFILES_BY_NAME[name]
+    ext = os.path.splitext(name)[1].lower()
+    if ext in COMMENT_PROFILES_BY_EXT:
+        return COMMENT_PROFILES_BY_EXT[ext]
+    if not ext and first_line.startswith("#!"):
+        if re.search(r"\b(node|deno|bun)\b", first_line):
+            return _JS_PROFILE
+        if re.search(r"\bpython[0-9.]*\b", first_line):
+            return _PY_PROFILE
+        if re.search(r"\b(ba|z)?sh\b|\b(ruby|perl|awk)\b", first_line):
+            return _SHELL_PROFILE
+    return None
+
+
+def _extract_comments(lines, profile):
+    """Yield (1-based lineno, list of (kind, raw_text)) for each line containing code comments."""
+    (styles, single_quote, triple_quotes, backtick_mode, char_quote, shell_hash,
+     nested_block, rust_raw, js_regex, html_mode) = profile
+    has_hash = "hash" in styles
+    has_slash = "slash" in styles
+    has_block = "block" in styles
+    has_dash = "dash" in styles
+    has_html = "html" in styles
+    in_triple = None
+    in_backtick = False
+    in_rust_raw = None
+    block_depth = 0
+    in_html_comment = False
+    in_tag = False
+    in_attr_quote = None
+    sfc_section = None  # None (HTML template), "script", or "style"
+    pending_sfc_section = None
+    sfc_self_closing = False
+    pending_heredocs = []  # [(delim, strip_tabs)]
+    arith_depth = 0
+    arith_paren = 0
+    can_start_regex = True
+    paren_stack = []
+    brace_stack = []
+    brace_is_expr = False
+    after_dot = False
+    last_ident = ""
+
+    for lineno, line in enumerate(lines, 1):
+        if pending_heredocs:
+            delim, strip_tabs = pending_heredocs[0]
+            candidate = line.lstrip("\t") if strip_tabs else line
+            if candidate == delim:
+                pending_heredocs.pop(0)
+            continue
+
+        comments = []
+        i, n = 0, len(line)
+        in_str = None
+        while i < n:
+            if in_triple is not None:
+                if line.startswith(in_triple, i):
+                    in_triple = None
+                    i += 3
+                    can_start_regex = False
+                    last_ident = ""
+                elif line[i] == "\\":
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if in_rust_raw is not None:
+                end = line.find(in_rust_raw, i)
+                if end == -1:
+                    break
+                i = end + len(in_rust_raw)
+                in_rust_raw = None
+                continue
+            if in_backtick:
+                if line[i] == "\\" and backtick_mode != "raw":
+                    i += 2
+                elif line[i] == "`":
+                    in_backtick = False
+                    i += 1
+                    can_start_regex = False
+                    last_ident = ""
+                else:
+                    i += 1
+                continue
+            if block_depth > 0:
+                if nested_block:
+                    start = i
+                    while i < n:
+                        if line.startswith("/*", i):
+                            block_depth += 1
+                            i += 2
+                        elif line.startswith("*/", i):
+                            block_depth -= 1
+                            if block_depth == 0:
+                                comments.append(("block", line[start:i]))
+                                i += 2
+                                break
+                            i += 2
+                        else:
+                            i += 1
+                    else:
+                        comments.append(("block", line[start:n]))
+                else:
+                    end = line.find("*/", i)
+                    if end == -1:
+                        comments.append(("block", line[i:]))
+                        i = n
+                    else:
+                        comments.append(("block", line[i:end]))
+                        block_depth = 0
+                        i = end + 2
+                continue
+            if in_html_comment:
+                end = line.find("-->", i)
+                if end == -1:
+                    comments.append(("html", line[i:]))
+                    i = n
+                else:
+                    comments.append(("html", line[i:end]))
+                    in_html_comment = False
+                    i = end + 3
+                continue
+            if html_mode is not None and sfc_section is None:
+                if in_attr_quote is not None:
+                    if line[i] == in_attr_quote:
+                        in_attr_quote = None
+                    i += 1
+                    continue
+                if not in_tag and line.startswith("<!--", i):
+                    end = line.find("-->", i + 4)
+                    if end == -1:
+                        comments.append(("html", line[i + 4:]))
+                        in_html_comment = True
+                        break
+                    comments.append(("html", line[i + 4:end]))
+                    i = end + 3
+                    continue
+                if not in_tag and line[i] == "<" and i + 1 < n and (line[i + 1].isalpha() or line[i + 1] in "/!?"):
+                    if html_mode == "sfc":
+                        m_open = re.match(r"<(script|style)(?=[\s>/]|$)", line[i:], re.I)
+                        if m_open:
+                            pending_sfc_section = m_open.group(1).lower()
+                            sfc_self_closing = False
+                            in_tag = True
+                            i += m_open.end()
+                            continue
+                    in_tag = True
+                    sfc_self_closing = False
+                    i += 1
+                    continue
+                if in_tag:
+                    if line[i] in ('"', "'"):
+                        in_attr_quote = line[i]
+                        sfc_self_closing = False
+                    elif line[i] == "/":
+                        sfc_self_closing = True
+                    elif line[i] == ">":
+                        in_tag = False
+                        if pending_sfc_section is not None:
+                            if not sfc_self_closing:
+                                sfc_section = pending_sfc_section
+                                can_start_regex = True
+                                paren_stack.clear()
+                                brace_stack.clear()
+                                brace_is_expr = False
+                                after_dot = False
+                                last_ident = ""
+                            pending_sfc_section = None
+                        sfc_self_closing = False
+                    elif not line[i].isspace():
+                        sfc_self_closing = False
+                    i += 1
+                    continue
+                i += 1
+                continue
+            if html_mode == "sfc" and sfc_section is not None and in_str is None:
+                m_close = re.match(r"</%s\s*>" % sfc_section, line[i:], re.I)
+                if m_close:
+                    sfc_section = None
+                    i += m_close.end()
+                    continue
+            if in_str is not None:
+                if line[i] == "\\":
+                    i += 2
+                elif line[i] == in_str:
+                    in_str = None
+                    i += 1
+                    can_start_regex = False
+                    last_ident = ""
+                else:
+                    i += 1
+                continue
+            # Check triple quotes before single/double quotes.
+            matched_triple = None
+            for tq in triple_quotes:
+                if line.startswith(tq, i):
+                    matched_triple = tq
+                    break
+            if matched_triple is not None:
+                in_triple = matched_triple
+                i += 3
+                continue
+            ch = line[i]
+            if rust_raw and ch in ("r", "b", "c") and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+                m_raw = RUST_RAW_START.match(line, i)
+                if m_raw:
+                    in_rust_raw = '"' + m_raw.group(1)
+                    i = m_raw.end()
+                    continue
+            if ch == "`" and backtick_mode in ("multiline", "raw"):
+                if html_mode != "sfc" or sfc_section == "script":
+                    in_backtick = True
+                    i += 1
+                    continue
+            if ch == '"' or (single_quote and ch == "'") or (backtick_mode == "line" and ch == "`"):
+                in_str = ch
+                i += 1
+                continue
+            if char_quote and ch == "'":
+                # Only skip short char literals ('x', '\n', '\''), not Rust lifetimes like 'a.
+                m_char = re.match(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'", line[i:])
+                if m_char:
+                    i += m_char.end()
+                    continue
+            if shell_hash:
+                if arith_depth == 0 and line.startswith("((", i):
+                    arith_depth = 1
+                    arith_paren = 0
+                    i += 2
+                    continue
+                if arith_depth > 0:
+                    if arith_paren == 0 and line.startswith("))", i):
+                        arith_depth = 0
+                        i += 2
+                        continue
+                    if ch == "(":
+                        arith_paren += 1
+                        i += 1
+                        continue
+                    if ch == ")" and arith_paren > 0:
+                        arith_paren -= 1
+                        i += 1
+                        continue
+                if line.startswith("<<<", i):
+                    i += 3
+                    continue
+                if arith_depth == 0 and line.startswith("<<", i):
+                    m_hd = SHELL_HEREDOC.match(line, i)
+                    if m_hd:
+                        delim = next(g for g in m_hd.groups()[1:] if g is not None)
+                        pending_heredocs.append((delim, m_hd.group(1) == "-"))
+                        i = m_hd.end()
+                        continue
+            if has_hash and ch == "#":
+                if not shell_hash or i == 0 or line[i - 1] in " \t;|&()":
+                    comments.append(("hash", line[i:]))
+                    break
+            if has_slash and line.startswith("//", i):
+                comments.append(("slash", line[i:]))
+                break
+            if has_dash and line.startswith("--", i):
+                comments.append(("dash", line[i:]))
+                break
+            if has_block and line.startswith("/*", i):
+                block_depth = 1
+                i += 2
+                continue
+            if has_html and html_mode is None and line.startswith("<!--", i):
+                end = line.find("-->", i + 4)
+                if end == -1:
+                    comments.append(("html", line[i + 4:]))
+                    in_html_comment = True
+                    break
+                comments.append(("html", line[i + 4:end]))
+                i = end + 3
+                continue
+            if js_regex and (html_mode != "sfc" or sfc_section == "script"):
+                if ch == "/":
+                    if can_start_regex:
+                        j = i + 1
+                        in_class = False
+                        closed = False
+                        while j < n:
+                            if line[j] == "\\":
+                                j += 2
+                                continue
+                            if line[j] == "[":
+                                in_class = True
+                            elif line[j] == "]":
+                                in_class = False
+                            elif line[j] == "/" and not in_class:
+                                closed = True
+                                j += 1
+                                break
+                            j += 1
+                        if closed:
+                            while j < n and line[j].isalpha():
+                                j += 1
+                            i = j
+                            can_start_regex = False
+                            brace_is_expr = False
+                            after_dot = False
+                            last_ident = ""
+                            continue
+                    can_start_regex = True
+                    brace_is_expr = True
+                    after_dot = False
+                    last_ident = ""
+                    i += 1
+                    continue
+                if ch.isalpha() or ch in "_$":
+                    j = i + 1
+                    while j < n and (line[j].isalnum() or line[j] in "_$"):
+                        j += 1
+                    word = line[i:j]
+                    if after_dot:
+                        can_start_regex = False
+                        brace_is_expr = False
+                        last_ident = ""
+                        after_dot = False
+                    else:
+                        can_start_regex = word in JS_REGEX_KEYWORDS
+                        brace_is_expr = word in JS_REGEX_KEYWORDS and word not in ("else", "do")
+                        last_ident = word
+                    i = j
+                    continue
+                if ch.isdigit():
+                    j = i + 1
+                    while j < n and (line[j].isalnum() or line[j] in "._"):
+                        j += 1
+                    can_start_regex = False
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                    i = j
+                    continue
+                if ch == ".":
+                    can_start_regex = False
+                    brace_is_expr = False
+                    after_dot = True
+                    last_ident = ""
+                elif ch == "(":
+                    paren_stack.append(last_ident in ("if", "while", "for", "with"))
+                    can_start_regex = True
+                    brace_is_expr = True
+                    after_dot = False
+                    last_ident = ""
+                elif ch == ")":
+                    can_start_regex = paren_stack.pop() if paren_stack else False
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                elif ch == "{":
+                    brace_stack.append(not brace_is_expr)
+                    can_start_regex = True
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                elif ch == "}":
+                    can_start_regex = brace_stack.pop() if brace_stack else True
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                elif ch == "]":
+                    can_start_regex = False
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                elif line.startswith("=>", i):
+                    can_start_regex = True
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                    i += 2
+                    continue
+                elif line.startswith("++", i) or line.startswith("--", i):
+                    can_start_regex = False
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                    i += 2
+                    continue
+                elif ch == ";":
+                    can_start_regex = True
+                    brace_is_expr = False
+                    after_dot = False
+                    last_ident = ""
+                elif ch in "[,:?!=+*%&|^~<>-":
+                    can_start_regex = True
+                    brace_is_expr = True
+                    after_dot = False
+                    last_ident = ""
+                elif not ch.isspace():
+                    after_dot = False
+                    last_ident = ""
+            i += 1
+        if comments:
+            yield lineno, comments
+
+
+def _has_reason_text(text):
+    cleaned = re.sub(r"^[\s#\-–—:;()/*]+", "", text or "")
+    return re.search(r"[A-Za-z]{2,}", cleaned) is not None
+
+
+def _has_separated_reason(tail):
+    m = SEPARATED_REASON.match(tail or "")
+    return bool(m and _has_reason_text(m.group(1)))
+
+
+def _has_tracker_id(text, public):
+    if public and PUBLIC_ISSUE_ID.search(text):
+        return True
+    for m in TRACKER_ID.finditer(text):
+        if m.group(1) not in NON_TRACKER_PREFIXES:
+            return True
+    return False
+
+
+def _comment_line_findings(comments, public):
+    """Return finding messages for a single line's extracted (kind, text) comment chunks."""
+    out = []
+    seen = set()
+
+    def add(msg):
+        if msg not in seen:
+            seen.add(msg)
+            out.append(msg)
+
+    for idx, (kind, text) in enumerate(comments):
+        trailing = [t for _, t in comments[idx + 1:]]
+        if kind == "hash":
+            for label, pattern in HASH_DIRECTIVES:
+                for m in pattern.finditer(text):
+                    tail = text[m.end():]
+                    while True:
+                        nxt = ANY_HASH_DIRECTIVE_START.match(tail)
+                        if not nxt:
+                            break
+                        tail = tail[nxt.end():]
+                    if not _has_reason_text(tail):
+                        add("lint suppression (%s) needs an inline reason on the same line (e.g., -- <reason>)"
+                            % label)
+            body = text.lstrip("#")
+        elif kind in ("slash", "block", "html"):
+            body = text[2:] if kind == "slash" else text
+            for label, pattern in (("swiftlint:disable", SWIFTLINT_DIR), ("eslint-disable", ESLINT_DIR)):
+                if label == "swiftlint:disable" and kind == "html":
+                    continue
+                m = pattern.match(body)
+                if m:
+                    tail = body[m.end():]
+                    if not (_has_separated_reason(tail) or any(_has_reason_text(t) for t in trailing)):
+                        add("lint suppression (%s) needs an inline reason on the same line (e.g., -- <reason>)"
+                            % label)
+        else:
+            body = text[2:] if kind == "dash" else text
+
+        # Strip leading block-comment decorative `*` before checking TODO/HACK markers.
+        marker_body = re.sub(r"^\s*\*+\s*", "", body) if kind == "block" else body
+        m_todo = TODO_HACK_START.match(marker_body) or TODO_HACK_MARK.search(marker_body)
+        if m_todo and not _has_tracker_id(marker_body, public):
+            tag = m_todo.group(1)
+            if public:
+                add("%s comment has no issue ID; add one (e.g., %s(#123)) or fix it in this task" % (tag, tag))
+            else:
+                add("%s comment has no tracker ID; add one (e.g., %s(XX-123)) or fix it in this task" % (tag, tag))
+    return out
+
+
+def check_comments(root, paths, problems):
+    targets = _changed_targets(root, paths, problems)
+    if not targets:
+        return
+    own = set()
+    here = os.path.realpath(__file__)
+    real_root = os.path.realpath(root)
+    if here.startswith(real_root + os.sep):
+        own.add(os.path.relpath(here, real_root).replace(os.sep, "/"))
+    candidates = [p for p in sorted(targets) if not _comment_skipped_by_name(p, own)]
+    marked = _comment_attribute_skips(root, candidates)
+    public = is_public(root)
+    for p in candidates:
+        if p in marked:
+            continue
+        full = os.path.join(root, p)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        try:
+            with open(full, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if b"\0" in data[:8000] or COMMENT_GENERATED_MARK.search(data[:1000]):
+            continue
+        lines = data.decode("utf-8", "replace").splitlines()
+        if not lines:
+            continue
+        profile = _comment_profile(p, lines[0])
+        if profile is None:
+            continue
+        wanted = targets[p]
+        for lineno, comments in _extract_comments(lines, profile):
+            if wanted is not None and lineno not in wanted:
+                continue
+            for msg in _comment_line_findings(comments, public):
+                problems.append("%s:%d: %s" % (p, lineno, msg))
+
+
 CHECKS = [check_makefile, check_shell, check_versions, check_sizes, check_root, check_public_host, check_hook,
-          check_workflows, check_cache, check_docs, check_standard_version]
+          check_workflows, check_cache, check_comments, check_docs, check_standard_version]
 
 
 def lint(root):

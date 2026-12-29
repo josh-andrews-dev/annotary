@@ -20,12 +20,10 @@ to it arrives through a standard upgrade. The repo's own rules are in `AGENTS.md
 A pull request merges when:
 - `make lint test` passes (a change only to docs or agent instructions needs only `make lint`);
 - the `ci` check has passed on the pull request;
-- the pull request body has a `## Lessons` section with what the change taught that the repo
-  should keep, or `None`; the `lessons` check fails until it does, and editing the body
-  runs it again;
-- the pull request body has a `## Copy` section saying how the user-facing text it adds or
-  changes was written, or `None`; the `copy` check fails until it does, and on `None`
-  when the change adds lines to a product-text path;
+- include a `## Lessons` section when the change taught something worth keeping (optional; the
+  `lessons` check is advisory);
+- include a `## Copy` section for major user flows, brand, or public copy (optional for routine
+  strings; the `copy` check is advisory);
 
 A change touching only docs or agent instructions, made after your last local checks passed, may
 rely on the `ci` check's lint instead of running `make lint` again.
