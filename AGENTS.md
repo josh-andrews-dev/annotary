@@ -1,34 +1,27 @@
 # Annotary
 
-If the user asks you to break one of these rules, remind them of the rule and go ahead only
-after they explicitly confirm the exception.
+Single Rust binary (`annotary`): CLI, local server (SQLite + content-addressed blobs), and
+server-composed web UI for sharing Markdown documents and static HTML sites between humans and
+agents with equal standing.
 
-Annotary is a service for sharing Markdown documents and static HTML sites between humans and
-agents and commenting on them, with the same standing for both. It is one Rust binary, `annotary`:
-the CLI, the local server (SQLite plus content-addressed blobs) and the server-composed web UI.
+Also follow `.agents/rules/standard.md`; where this file says otherwise, this file wins. Its
+`review-gate` rule binds the maintainer only; external contributors' PRs are reviewed by the
+maintainer.
 
-Also follow `.agents/rules/standard.md`, the standard rules for this repo. Where this file says
-otherwise, it wins for this repo. Its `review-gate` line binds the maintainer, whose tools hold that
-skill; it is not in this repo, and a contributor's pull request is reviewed by the maintainer.
-
-Tracker: this repo's GitHub Issues. A contributor's rules are in `CONTRIBUTING.md`.
+Tracker: GitHub Issues (`gh issue`). Contributor guide: `CONTRIBUTING.md`.
 
 ## Read first
 
-- [`docs/CONTEXT.md`](docs/CONTEXT.md): the glossary. Use its terms (Document, Version, Vault,
+- [`docs/CONTEXT.md`](docs/CONTEXT.md): glossary — use its terms (Document, Version, Vault,
   Thread, Comment, Action, Member, Tenant, Sidecar, Asset, Anchor).
-- [`docs/adr/0001-compute-at-the-edge.md`](docs/adr/0001-compute-at-the-edge.md),
-  [`docs/adr/0002-concurrent-edits-by-content.md`](docs/adr/0002-concurrent-edits-by-content.md) and
-  [`docs/adr/0003-html-sites-and-sandbox.md`](docs/adr/0003-html-sites-and-sandbox.md).
-  Smaller dated decisions: [`docs/decisions.md`](docs/decisions.md).
-- The spec, [`docs/phase1/spec.md`](docs/phase1/spec.md), and the definition of done,
-  [`docs/PHASE1-DONE.md`](docs/PHASE1-DONE.md): `make check` green (perf included), every spec id
-  in `tests/SPEC.md` covered or Deferred, no perf budget raised. Keep it true.
-- [`docs/dev/README.md`](docs/dev/README.md): the implementation notes per area (files, Store
-  API, routes, CLI shapes, decisions to keep). Before changing an area, read its file; update it
-  in the same pull request. "Extend, don't rewrite."
-- `CMD-n` in comments and tests is the old, private tracker's ID; it stays as the link to its
-  entry in `docs/decisions.md` and `docs/dev/`.
+- ADRs: [`0001-compute-at-the-edge.md`](docs/adr/0001-compute-at-the-edge.md),
+  [`0002-concurrent-edits-by-content.md`](docs/adr/0002-concurrent-edits-by-content.md),
+  [`0003-html-sites-and-sandbox.md`](docs/adr/0003-html-sites-and-sandbox.md); smaller decisions
+  in [`docs/decisions.md`](docs/decisions.md).
+- Spec & DoD: [`docs/phase1/spec.md`](docs/phase1/spec.md),
+  [`docs/PHASE1-DONE.md`](docs/PHASE1-DONE.md).
+- [`docs/dev/README.md`](docs/dev/README.md): per-area implementation notes; read the area's file
+  before changing it and update it in the same PR ("extend, don't rewrite").
 
 ## Public repository
 
@@ -36,78 +29,59 @@ Because this is a public repo, never include private hostnames, networks, paths,
 profiles, emails, or personal details in commits, files, PRs, issues, comments, or release notes;
 use "a Linux host" or "a Mac" in evidence.
 
+For test data and examples, use `fixtures/corpus/`, `example.ts.net`, `example.com`, and `@rowan`
+(enforced by `crates/annotary/tests/no_personal_details.rs`).
+
 ## Rules
 
-- The CLI talks to the server over HTTP only and never opens the store. Pure helpers from
-  `annotary_store` / `annotary_sidecar` are fine. The exceptions are the data-dir verbs
-  `serve`, `daemon install` (first-run setup), `export` (a read-only SQLite backup, no LOCK) and
-  `password` (a stopped store only: refused while a server holds the LOCK).
-- The server never writes `config.toml`.
-- A server's installer is `deploy/install-linux.sh` (the rules file's `deploy/install.sh`); its host, URL and
-  how it deploys are settings, never in the repo (`docs/ops-health-check.md`). A release is a tag
-  (`docs/dev/releases.md`).
-- New schema = append a migration in `crates/store/src/migrations.rs`; never edit one.
-- Every store mutation goes through `Store::tx` + `append_event`. `tx` fires the commit hook after
-  the commit (that is how `wait` and the live feed wake); a manual transaction that appends an
-  event calls `fire_commit_hook` itself, as `purge_document` does.
-- Data dir: `--data-dir` > `ANNOTARY_HOME` > `~/.annotary` (`config.toml`, `server.json`,
-  `logs/`, `store/{LOCK,meta.json,annotary.sqlite,blobs/}`).
-- Exit codes are defined only in `crates/annotary/src/exit.rs`: `0` ok, `1` usage/other, `2`
-  not found/ambiguous, `3` no credential (401), `4` missing right (403), `5` conflict/refused
-  (409, LOCK, guards, `--strict`), `6` server unreachable, `7` wait timeout. Map a new server
-  error in `server/error.rs`.
-- Results go to stdout, notes and errors to stderr. Non-TTY output is tab-separated, one record
-  per line, no header; TTY is the same fields aligned. `--json [FIELDS]` follows the verb.
-- Every id and class the web pages own is namespaced `cd-`. Threads are spliced into the page on
-  the server, so the first paint is final; card markup has one renderer (Rust), never JS. No
-  `position: fixed`. `admin.css` / `admin.js` never go into the Document pages.
-- Every long-lived request (`GET /api/v1/events`, anything like it) also watches
-  `st.shutdown`, so the server stops within `DRAIN_MAX`.
-- Loopback trust is decided by the peer address, never by the bind, and a request a local proxy
-  forwards is never loopback-trusted (`server/login_guard.rs::client_ip`); remote access stays an
-  explicit opt-in (`--allow-remote`).
-- Perf budgets and size ceilings live only in `perf/BUDGETS.md` and change only by its
-  budget-raise rule; `make size-report` rewrites `perf/size-report.json`.
-- `tests/e2e/95-agent-flow/agent.trycmd` is the end-to-end acceptance test: a change to any line
-  of it is a deliberate decision recorded in the pull request.
-- `crates/annotary/skill/SKILL.md` is what agents are told (at most 60 lines). A change to a
-  verb's output or a flag the skill names changes the skill, the goldens and
-  `tests/token-report.md` (`make token-report`) together.
-- A new verb needs: a TTY and a non-TTY case, a line in `tests/e2e/10-readonly/json-fields.trycmd`,
-  every exit path, an entry in `cli/help.rs::TOP` and the regenerated `help.trycmd`. A new route
-  needs a row in `tests/access_api.rs`'s `endpoints()`. Details: `docs/dev/cli-conventions.md`.
-- Spec ids: add the ids to `tests/SPEC.md` first (a section per change, the story numbers in
-  `## Stories`), then the tests, each with a `spec:` marker; never a marker in implementation
-  code. `cargo test -p annotary --test spec_ids` enforces it.
-- A bug fix comes with a test that fails without it. Never weaken a golden to pass: regenerate
-  with `make goldens` and read the diff.
-- Test data and docs hold no personal details: `crates/annotary/tests/no_personal_details.rs`
-  refuses real tailnet names, email addresses and home paths. Use `fixtures/corpus/` for realistic
-  Documents, and `example.ts.net`, `example.com` and `@rowan` in examples.
-- A test that spawns a real `annotary serve` wraps the child in `ServeGuard`
-  (`crates/annotary/tests/common/serve.rs`) at once: a bare `Child` is not killed on drop, so a
-  failing test leaks the server. Cleanup: `docs/dev/testing.md`.
+- **CLI / store boundary:** CLI talks to the server over HTTP only and never opens the store (pure
+  helpers from `annotary_store` / `annotary_sidecar` are fine). Only data-dir verbs touch the
+  store: `serve`, `daemon install` (first-run setup), `export` (read-only SQLite backup, no LOCK),
+  and `password` (stopped store only; refused while a server holds LOCK).
+- **Config & data dir:** The server never writes `config.toml`. Data dir precedence: `--data-dir`
+  > `ANNOTARY_HOME` > `~/.annotary` (`config.toml`, `server.json`, `logs/`,
+  `store/{LOCK,meta.json,annotary.sqlite,blobs/}`).
+- **Deploy & releases:** Server installer is `deploy/install-linux.sh` (replacing the standard's
+  `deploy/install.sh`); host, URL, and deploy config stay outside the repo
+  (`docs/ops-health-check.md`). Releases: `docs/dev/releases.md`.
+- **Store & events:** Append new migrations in `crates/store/src/migrations.rs`; never edit one.
+  Every store mutation goes through `Store::tx` + `append_event` (firing the commit hook that
+  wakes `wait` and the live feed); manual transactions appending an event must call
+  `fire_commit_hook` directly (see `purge_document`).
+- **Server & security:** Every long-lived route (`GET /api/v1/events`, etc.) must watch
+  `st.shutdown` so drain completes within `DRAIN_MAX`. Loopback trust uses peer address, never
+  bind, and proxy-forwarded requests are never loopback-trusted (`server/login_guard.rs::client_ip`);
+  remote access requires `--allow-remote`.
+- **CLI contract:** Exit codes are defined only in `crates/annotary/src/exit.rs`; map new server
+  errors in `server/error.rs` (`docs/dev/cli-conventions.md`). Results go to stdout, notes/errors
+  to stderr; non-TTY is tab-separated with no header, TTY is aligned; `--json [FIELDS]` follows
+  the verb.
+- **Web UI:** Namespace every owned id/class `cd-`. Threads are server-spliced so first paint is
+  final; card markup has one renderer (Rust), never JS. No `position: fixed`. Never load
+  `admin.css` / `admin.js` on Document pages.
+- **New verbs & routes:** A new verb needs TTY + non-TTY tests, a
+  `tests/e2e/10-readonly/json-fields.trycmd` line, every exit path, a `cli/help.rs::TOP` entry,
+  and regenerated `help.trycmd`. A new route needs a row in `tests/access_api.rs`'s `endpoints()`.
+- **Skill, goldens & perf:** `crates/annotary/skill/SKILL.md` is capped at 60 lines; changing a
+  verb's output or named flag updates the skill, goldens (`make goldens` — review the diff, never
+  weaken to pass), and `tests/token-report.md` (`make token-report`) together. Any edit to
+  `tests/e2e/95-agent-flow/agent.trycmd` is a deliberate decision recorded in the PR. Perf budgets
+  and size ceilings live only in `perf/BUDGETS.md` (changed only via its budget-raise rule;
+  `make size-report` updates `perf/size-report.json`).
+- **Tests:** Add new spec ids to `tests/SPEC.md` first (`## Stories` included), then tag tests
+  with `spec:` markers (never in implementation code). Wrap any spawned `annotary serve` in
+  `ServeGuard` (`crates/annotary/tests/common/serve.rs`) immediately so panics do not leak servers
+  (`docs/dev/testing.md`).
 
 ## Hit every surface
 
-A change usually fails by being missing elsewhere. Before done, walk
-[`docs/dev/surfaces.md`](docs/dev/surfaces.md) and fill the pull request's `## Surfaces` (the
-`surfaces` check): the web page, embed mode, the API, the iPhone and iPad app, annotary-hermes,
-CLI output and the skill, reverse states, docs. Change the other surfaces in the same run;
-`follows:` only for a design answer from the maintainer, an outside contributor, or an urgent
-live fix.
+Before done, walk [`docs/dev/surfaces.md`](docs/dev/surfaces.md) and fill the PR's `## Surfaces`
+section (`surfaces` check): web page, embed mode, API, iPhone/iPad app, annotary-hermes, CLI
+output and skill, reverse states, docs. Update affected surfaces in the same run; `follows:` is
+only for a design answer from the maintainer, an outside contributor, or an urgent live fix.
 
 ## Commands
 
-The `Makefile` is the template's; this repo's recipes are in `project.mk`. `make help` lists them.
-
-- Toolchain: rustup stable and Node (LTS).
-- `make build`, `make test` (`cargo test --workspace`: unit and in-process server tests, the
-  spec-id checker included; keep it under 60 s), `make lint` (standard lint, `fmt-check`,
-  `clippy -D warnings`).
-- `make e2e` (trycmd goldens against a real `serve`, then the Playwright suite), `make web`
-  (Playwright alone), `make goldens` (regenerate; review the diff), `make token-report`.
-- `make check` = `fmt-check clippy test size-check e2e spec-check wasm-check perf`, the definition
-  of done; `make check-ci` / `PERF=0 make check` leave out perf. `make perf` = the release build
-  and the perf suite (about 25 s on a recent Mac).
-- The rest (`launchd-test`, `trim`, `brand`, …): `make help`, `docs/dev/commands.md`.
+Toolchain: rustup stable + Node LTS. Keep `make test` under 60 s. `make check` is the full DoD
+(`make check-ci` / `PERF=0 make check` skips `make perf`). See `make help` and
+[`docs/dev/commands.md`](docs/dev/commands.md) for all targets.
