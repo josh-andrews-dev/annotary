@@ -29,8 +29,8 @@ Because this is a public repo, never include private hostnames, networks, paths,
 profiles, emails, or personal details in commits, files, PRs, issues, comments, or release notes;
 use "a Linux host" or "a Mac" in evidence.
 
-For test data and examples, use `fixtures/corpus/`, `example.ts.net`, `example.com`, and `@rowan`
-(enforced by `crates/annotary/tests/no_personal_details.rs`).
+Use `fixtures/corpus/` for realistic Documents and `example.ts.net`, `example.com`, and `@rowan`
+in examples; `crates/annotary/tests/no_personal_details.rs` guards against personal details.
 
 ## Rules
 
@@ -38,8 +38,8 @@ For test data and examples, use `fixtures/corpus/`, `example.ts.net`, `example.c
   helpers from `annotary_store` / `annotary_sidecar` are fine). Only data-dir verbs touch the
   store: `serve`, `daemon install` (first-run setup), `export` (read-only SQLite backup, no LOCK),
   and `password` (stopped store only; refused while a server holds LOCK).
-- **Config & data dir:** The server never writes `config.toml`. Data dir precedence: `--data-dir`
-  > `ANNOTARY_HOME` > `~/.annotary` (`config.toml`, `server.json`, `logs/`,
+- **Config & data dir:** The server never writes `config.toml`. Data dir:
+  `--data-dir` > `ANNOTARY_HOME` > `~/.annotary` (`config.toml`, `server.json`, `logs/`,
   `store/{LOCK,meta.json,annotary.sqlite,blobs/}`).
 - **Deploy & releases:** Server installer is `deploy/install-linux.sh` (replacing the standard's
   `deploy/install.sh`); host, URL, and deploy config stay outside the repo
