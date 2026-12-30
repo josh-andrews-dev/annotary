@@ -5,7 +5,7 @@
 # `copier update -d` (copier.yml).
 _commit: v0.28.0
 _src_path: gh:josh-andrews-dev/repo-standard
-always_loaded_budget: 17811
+always_loaded_budget: 14747
 always_loaded_extra: []
 description: A service for sharing Markdown documents between humans and agents and commenting on them, with the same standing for both
 has_ui: false
